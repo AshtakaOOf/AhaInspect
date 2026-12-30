@@ -117,9 +117,21 @@ export async function readFileMetadata(file: Blob, name: string): Promise<ReadRe
     const exif = tags.exif;
     if (isRecord(exif)) {
       const comment = tagString(exif.UserComment);
-      if (comment) entries.push({ key: "Description", value: comment });
+      const isJsonComment = comment.startsWith("{");
+      if (comment) entries.push({ key: isJsonComment ? "Comment" : "Description", value: comment });
       const imageDescription = tagString(exif.ImageDescription);
       if (imageDescription) entries.push({ key: "Description", value: imageDescription });
+      const software = tagString(exif.Software);
+      const isNaiSource = /^(?:NovelAI|Stable Diffusion|DiffusionModelMetaName\.NAIv4next)/i.test(software);
+      if (software && (isNaiSource || isJsonComment)) entries.push({ key: isNaiSource ? "Source" : "Software", value: software });
+      if (isNaiSource || isJsonComment) {
+        const documentName = tagString(exif.DocumentName);
+        if (documentName) entries.push({ key: "Title", value: documentName });
+        const artist = tagString(exif.Artist);
+        if (artist) entries.push({ key: "Artist", value: artist });
+        const copyright = tagString(exif.Copyright);
+        if (copyright) entries.push({ key: "Copyright", value: copyright });
+      }
     }
     width ??= numberTag(tags.file?.["Image Width"]) ?? numberTag(tags.exif?.ImageWidth) ?? numberTag(tags.exif?.PixelXDimension);
     height ??= numberTag(tags.file?.["Image Height"]) ?? numberTag(tags.exif?.ImageLength) ?? numberTag(tags.exif?.PixelYDimension);
