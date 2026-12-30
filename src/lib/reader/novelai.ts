@@ -137,14 +137,15 @@ export function parseNovelAi(data: Record<string, unknown>, key: string, ctx: No
     const inner = isRecord(data.Comment) ? data.Comment : tryJson(asText(data.Comment));
     if (isRecord(inner)) return parseNovelAi(inner, "Comment", { software: ctx.software || asText(data.Software), source: ctx.source || asText(data.Source), generationTime: ctx.generationTime || asText(data["Generation time"] || data.Generation_time), description: ctx.description || asText(data.Description), title: ctx.title || asText(data.Title), artist: ctx.artist || asText(data.Artist), copyright: ctx.copyright || asText(data.Copyright) });
   }
-  const effSrc = ctx.source?.trim() || asText(data.Source).trim() || (effSw && SOURCE_PREFIX.test(effSw) ? effSw : undefined);
+  const inlineSrc = [asText(data.model_name).trim(), asText(data.model_hash).trim()].filter(Boolean).join(" ") || undefined;
+  const effSrc = ctx.source?.trim() || asText(data.Source).trim() || inlineSrc || (effSw && SOURCE_PREFIX.test(effSw) ? effSw : undefined);
   const reqTool = typeof data.req_type === "string" ? data.req_type.trim().toLowerCase() : "";
   const isTool = reqTool in TOOLS;
   const hinted = (effSw ?? "").toLowerCase().includes("novel") || (effSrc ?? "").toLowerCase().includes("novel") || (effSrc ? SOURCE_PREFIX.test(effSrc) : false) || key === "Comment" || key === "Description" || key === "stealth" || ["signed_hash", "v4_prompt", "actual_prompts", "params_version", "tag_hint_qt", "tag_hint_uc_preset", "director_reference_descriptions", "director_reference", "reference_strength_multiple"].some((k) => k in data);
   const looks = ("uc" in data && ["sampler", "noise_schedule", "steps", "scale", "seed"].some((k) => k in data)) || "v4_prompt" in data || "actual_prompts" in data || isTool || (("request_type" in data || "signed_hash" in data) && ["steps", "seed", "prompt", "signed_hash", "width"].some((k) => k in data));
   if (!hinted || !looks) return null;
 
-  const used = new Set(["prompt", "uc", "negative_prompt", "v4_prompt", "v4_negative_prompt", "characterPrompts", "actual_prompts", "model", "width", "height", "seed", "steps", "scale", "cfg_rescale", "sampler", "noise_schedule", "sm", "sm_dyn", "autoSmea", "dynamic_thresholding", "uncond_scale", "skip_cfg_above_sigma", "tag_hint_qt", "qualityPresetId", "qualityToggle", "quality_toggle", "tag_hint_uc_preset", "ucPresetId", "ucPreset", "use_coords", "legacy_uc", "tag_hint_transparent_background", "straight_alpha", "request_type", "params_version", "version", "signed_hash", "reference_information", "Software", "Source", "Generation_time", "Generation time", "Description", "Title", "Artist", "Copyright"]);
+  const used = new Set(["prompt", "uc", "negative_prompt", "v4_prompt", "v4_negative_prompt", "characterPrompts", "actual_prompts", "model", "model_name", "model_hash", "width", "height", "seed", "steps", "scale", "cfg_rescale", "sampler", "noise_schedule", "sm", "sm_dyn", "autoSmea", "dynamic_thresholding", "uncond_scale", "skip_cfg_above_sigma", "tag_hint_qt", "qualityPresetId", "qualityToggle", "quality_toggle", "tag_hint_uc_preset", "ucPresetId", "ucPreset", "use_coords", "legacy_uc", "tag_hint_transparent_background", "straight_alpha", "request_type", "params_version", "version", "signed_hash", "reference_information", "Software", "Source", "Generation_time", "Generation time", "Description", "Title", "Artist", "Copyright"]);
   const v4p = isRecord(data.v4_prompt) ? data.v4_prompt : null;
   const v4n = isRecord(data.v4_negative_prompt) ? data.v4_negative_prompt : null;
   const useCoords = typeof v4p?.use_coords === "boolean" ? v4p.use_coords : typeof data.use_coords === "boolean" ? data.use_coords : undefined;
@@ -164,7 +165,8 @@ export function parseNovelAi(data: Record<string, unknown>, key: string, ctx: No
   if (pos.list.length || neg.list.length) {
     const items = pos.list.map((p, i) => ({ title: p.cap || "Character", detail: p.detail || neg.list[i]?.detail || undefined, body: neg.list[i]?.cap ? `Negative: ${neg.list[i]!.cap}` : undefined }));
     if (items.length) groups.push({ title: "Characters", items, defaultOpen: true });
-    if (neg.list.length > pos.list.length) groups.push({ title: "Negative characters", items: neg.list.slice(pos.list.length).map((n) => ({ title: n.cap || "Character", detail: n.detail || undefined })), defaultOpen: false });
+    const extraNeg = neg.list.slice(pos.list.length).filter((n) => n.cap);
+    if (extraNeg.length) groups.push({ title: "Negative characters", items: extraNeg.map((n) => ({ title: n.cap, detail: n.detail || undefined })), defaultOpen: false });
   } else if (Array.isArray(data.characterPrompts) && data.characterPrompts.length) {
     const items = data.characterPrompts.filter(isRecord).map((c) => ({ title: asText(c.prompt).trim() || "Character", detail: [fmtCenter(c.center, useCoords), c.enabled === false ? "disabled" : ""].filter(Boolean).join(" · ") || undefined, body: asText(c.uc).trim() ? `Negative: ${asText(c.uc).trim()}` : undefined }));
     if (items.length) groups.push({ title: "Characters", items, defaultOpen: true });
@@ -183,9 +185,11 @@ export function parseNovelAi(data: Record<string, unknown>, key: string, ctx: No
   const isV5 = Boolean(mod.id?.startsWith("nai-diffusion-5-")) || (effSrc ?? "").toUpperCase().includes("V5");
   const isInfill = (reqType ?? "").toLowerCase().includes("infill") || "inpaintImg2ImgStrength" in data || "mask" in data;
   const i2i = isRecord(data.img2img) ? data.img2img : null;
-  if (isInfill || i2i || (reqType ?? "").toLowerCase().includes("img2img") || data.strength != null || data.noise != null || data.extra_noise_seed != null || data.add_original_image != null || "image" in data || data.controlnet_strength != null) {
-    ["strength", "noise", "img2img", "inpaintImg2ImgStrength", "add_original_image", "extra_noise_seed", "controlnet_strength", "image", "mask"].forEach((k) => used.add(k));
-    const f = clean([fld("Request type", reqType), fld("Strength", isInfill ? undefined : (i2i?.strength ?? data.strength)), fld("Noise", i2i?.noise ?? data.noise), fld("Inpaint strength", isInfill ? (i2i?.strength ?? data.inpaintImg2ImgStrength) : undefined), fld("Color correct", i2i?.color_correct), fld("Extra noise seed", i2i?.extra_noise_seed ?? data.extra_noise_seed), fld("Add original image", data.add_original_image), fld("ControlNet strength", data.controlnet_strength !== 1 ? data.controlnet_strength : undefined), fld("Input image", isB64(data.image) ? `embedded (${b64Size(data.image)})` : undefined), fld("Inpaint mask", isB64(data.mask) ? `embedded (${b64Size(data.mask)})` : undefined)]);
+  if (data.controlnet_strength === 1) used.add("controlnet_strength");
+  if (data.controlnet_model == null) used.add("controlnet_model");
+  if (isInfill || i2i || (reqType ?? "").toLowerCase().includes("img2img") || data.strength != null || data.noise != null || data.extra_noise_seed != null || data.add_original_image != null || "image" in data || (data.controlnet_strength != null && data.controlnet_strength !== 1)) {
+    ["strength", "noise", "img2img", "inpaintImg2ImgStrength", "add_original_image", "extra_noise_seed", "controlnet_strength", "color_correct", "image", "mask"].forEach((k) => used.add(k));
+    const f = clean([fld("Request type", reqType), fld("Strength", isInfill ? undefined : (i2i?.strength ?? data.strength)), fld("Noise", i2i?.noise ?? data.noise), fld("Inpaint strength", isInfill ? (i2i?.strength ?? data.inpaintImg2ImgStrength) : undefined), fld("Color correct", i2i?.color_correct ?? data.color_correct), fld("Extra noise seed", i2i?.extra_noise_seed ?? data.extra_noise_seed), fld("Add original image", data.add_original_image), fld("ControlNet strength", data.controlnet_strength !== 1 ? data.controlnet_strength : undefined), fld("Input image", isB64(data.image) ? `embedded (${b64Size(data.image)})` : undefined), fld("Inpaint mask", isB64(data.mask) ? `embedded (${b64Size(data.mask)})` : undefined)]);
     if (f.length) groups.push({ title: "Img2Img / Inpaint", fields: f, defaultOpen: true });
   }
   if (isTool || (reqType ?? "").toLowerCase().includes("augment")) {

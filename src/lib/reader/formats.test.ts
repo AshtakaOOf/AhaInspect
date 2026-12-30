@@ -231,6 +231,9 @@ describe("structured formats", () => {
     const minimal = parseGeneration([{ key: "Software", value: "NovelAI" }, { key: "Source", value: "NovelAI Diffusion V4.5 4BDE2A90" }, { key: "Description", value: "lineart output" }], null);
     assert.equal(minimal?.fields.find((f) => f.label === "Model")?.value, "nai-diffusion-4-5-full");
     assert.equal(minimal?.prompt, "lineart output");
+    const v5Txt = parseGeneration([{ key: "Software", value: "NovelAI" }, { key: "Comment", value: JSON.stringify({ prompt: "1girl", uc: "lowres", steps: 28, sampler: "k_euler", request_type: "PromptGenerateRequest", controlnet_strength: 1, controlnet_model: null, model_name: "NovelAI Diffusion V5", model_hash: "81E2A1BD" }) }], null);
+    assert.equal(v5Txt?.fields.find((f) => f.label === "Model")?.value, "nai-diffusion-5-full");
+    assert.equal(v5Txt?.groups.some((g) => g.title === "Img2Img / Inpaint"), false);
   });
 });
 
