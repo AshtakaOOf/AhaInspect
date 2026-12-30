@@ -1,3 +1,5 @@
+import { decodeText } from "./bytes.ts";
+
 function markerLength(bytes: Uint8Array, at: number): number | null {
   if (at + 1 >= bytes.length) return null;
   const size = (bytes[at] << 8) | bytes[at + 1];
@@ -6,11 +8,7 @@ function markerLength(bytes: Uint8Array, at: number): number | null {
 }
 
 function textOf(bytes: Uint8Array): string {
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return new TextDecoder("latin1").decode(bytes);
-  }
+  return decodeText(bytes);
 }
 
 /** JPEG comment segments. Scanning stops at the start of scan data. */

@@ -1,4 +1,4 @@
-import { formatBytes, isRecord, prettyIfJson, sha256Hex, tryJson } from "./bytes.ts";
+import { decodeText, formatBytes, isRecord, prettyIfJson, sha256Hex, tryJson } from "./bytes.ts";
 import { parseGeneration } from "./formats.ts";
 import { readJpegComments } from "./jpeg.ts";
 import { colorTypeName, isPng, readPng } from "./png.ts";
@@ -39,7 +39,7 @@ function pushTag(rows: MetaRow[], key: string, value: unknown) {
   } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
     text = String(value).trim();
   }
-  if (!text || text === "[object Object]") return;
+  if (!text || text === "[object Object]" || text === "[Unicode encoded text]") return;
   rows.push({ key, value: text });
 }
 
@@ -118,7 +118,7 @@ export async function readFileMetadata(file: Blob, name: string): Promise<ReadRe
     if (isRecord(exif)) {
       const software = tagString(exif.Software);
       if (software && !entries.some((entry) => entry.key === "Software")) entries.push({ key: "Software", value: software });
-      const comment = tagString(exif.UserComment);
+      const comment = userCommentText(exif.UserComment);
       if (comment) {
         const novel = novelComment(comment);
         if (novel) entries.push({ key: "Comment", value: novel });
@@ -248,6 +248,25 @@ function novelComment(text: string): string | null {
   if (typeof outer.Generation_time === "string" && inner.Generation_time == null) inner.Generation_time = outer.Generation_time;
   if (typeof outer.Source === "string" && inner.Source == null) inner.Source = outer.Source;
   return JSON.stringify(inner);
+}
+
+function byteList(value: unknown): Uint8Array | null {
+  if (value instanceof Uint8Array) return value;
+  if (!Array.isArray(value) || !value.length || !value.every((byte) => typeof byte === "number")) return null;
+  return Uint8Array.from(value);
+}
+
+function userCommentText(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (!isRecord(value)) return "";
+  const bytes = byteList(value.value);
+  if (bytes) {
+    const text = decodeText(bytes);
+    if (text && text !== "[Unicode encoded text]") return text;
+  }
+  if (value.description == null) return "";
+  const desc = String(value.description).trim();
+  return desc === "[Unicode encoded text]" ? "" : desc;
 }
 
 function tagString(value: unknown): string {

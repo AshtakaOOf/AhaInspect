@@ -197,6 +197,29 @@ describe("png, jpeg, and stealth", () => {
     assert.deepEqual(readJpegComments(bytes), [comment]);
   });
 
+  it("reads UTF-16 JPEG comments and piexif user comments in JPEG and WebP", async () => {
+    const params = "a cup\nSteps: 20, Sampler: Euler, CFG scale: 7, Seed: 1, Size: 512x512";
+    const utf16le = new Uint8Array(params.length * 2);
+    for (let i = 0; i < params.length; i++) utf16le[i * 2] = params.charCodeAt(i);
+    const comLen = utf16le.length + 2;
+    const com = new Uint8Array([0xff, 0xd8, 0xff, 0xfe, comLen >> 8, comLen & 0xff, ...utf16le, 0xff, 0xd9]);
+    assert.deepEqual(readJpegComments(com), [params]);
+
+    const utf16be = new Uint8Array(8 + params.length * 2);
+    utf16be.set([0x55, 0x4e, 0x49, 0x43, 0x4f, 0x44, 0x45, 0x00]);
+    for (let i = 0; i < params.length; i++) utf16be[9 + i * 2] = params.charCodeAt(i);
+    const tiff = exifUserComment(utf16be);
+    const jpeg = app1Jpeg(tiff);
+    const webp = exifWebp(tiff);
+    const jpegResult = await readFileMetadata(new File([jpeg], "utf16.jpg", { type: "image/jpeg" }), "utf16.jpg");
+    const webpResult = await readFileMetadata(new File([webp], "utf16.webp", { type: "image/webp" }), "utf16.webp");
+    assert.equal(jpegResult.generation?.label, "Automatic1111");
+    assert.equal(jpegResult.generation?.prompt, "a cup");
+    assert.equal(webpResult.generation?.label, "Automatic1111");
+    assert.equal(webpResult.generation?.prompt, "a cup");
+    assert.equal(jpegResult.sections.some((section) => section.rows.some((row) => row.value === "[Unicode encoded text]")), false);
+  });
+
   it("titles the format and names the raw chunk parameters once", async () => {
     const files = await buildExamples();
     const invoke = files.find((file) => file.name.includes("invokeai"));
@@ -270,3 +293,39 @@ describe("safetensors modelspec", () => {
     assert.equal(headerSection?.rows.some((row) => row.key === "ss_output_name"), true);
   });
 });
+
+function le16(n: number): number[] {
+  return [n & 255, (n >> 8) & 255];
+}
+
+function le32(n: number): number[] {
+  return [n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255];
+}
+
+function be16(n: number): number[] {
+  return [(n >> 8) & 255, n & 255];
+}
+
+function exifUserComment(payload: Uint8Array): Uint8Array {
+  const bytes = new Uint8Array(26 + payload.length);
+  bytes.set([0x49, 0x49, 42, 0, 8, 0, 0, 0, 1, 0]);
+  bytes.set([...le16(0x9286), ...le16(7), ...le32(payload.length), ...le32(26)], 10);
+  bytes.set(payload, 26);
+  return bytes;
+}
+
+function app1Jpeg(tiff: Uint8Array): Uint8Array {
+  const header = [0x45, 0x78, 0x69, 0x66, 0, 0];
+  const body = header.length + tiff.length;
+  return new Uint8Array([0xff, 0xd8, 0xff, 0xe1, ...be16(body + 2), ...header, ...tiff, 0xff, 0xd9]);
+}
+
+function exifWebp(tiff: Uint8Array): Uint8Array {
+  const chunk = (id: string, data: Uint8Array) => {
+    const pad = data.length % 2 ? [0] : [];
+    return new Uint8Array([...new TextEncoder().encode(id), ...le32(data.length), ...data, ...pad]);
+  };
+  const vp8x = new Uint8Array([0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const body = new Uint8Array([...chunk("VP8X", vp8x), ...chunk("VP8L", new Uint8Array([0x2f, 0, 0, 0, 0])), ...chunk("EXIF", tiff)]);
+  return new Uint8Array([...new TextEncoder().encode("RIFF"), ...le32(body.length + 4), ...new TextEncoder().encode("WEBP"), ...body]);
+}

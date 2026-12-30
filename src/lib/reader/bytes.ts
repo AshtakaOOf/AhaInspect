@@ -168,6 +168,58 @@ export function formatParams(n: bigint): string {
   return `${neg ? "-" : ""}${num}${units[unit]}`;
 }
 
+const UNICODE_PREFIX = [0x55, 0x4e, 0x49, 0x43, 0x4f, 0x44, 0x45, 0x00];
+const ASCII_PREFIX = [0x41, 0x53, 0x43, 0x49, 0x49, 0x00, 0x00, 0x00];
+const JIS_PREFIX = [0x4a, 0x49, 0x53, 0x00, 0x00, 0x00, 0x00, 0x00];
+
+function samePrefix(bytes: Uint8Array, prefix: number[]): boolean {
+  return prefix.every((byte, index) => bytes[index] === byte);
+}
+
+function trimNul(text: string): string {
+  return text.replace(/\u0000+$/g, "").trim();
+}
+
+/** UTF-16LE or BE when most pairs are ASCII with a zero byte on one side. */
+function obviousUtf16(bytes: Uint8Array): string | null {
+  if (bytes.length < 8 || bytes.length % 2 !== 0) return null;
+  let le = 0;
+  let be = 0;
+  for (let i = 0; i < bytes.length; i += 2) {
+    const a = bytes[i] ?? 0;
+    const b = bytes[i + 1] ?? 0;
+    if (b === 0 && a !== 0) le += 1;
+    if (a === 0 && b !== 0) be += 1;
+  }
+  const pairs = bytes.length / 2;
+  if (le >= pairs * 0.8) return trimNul(new TextDecoder("utf-16le").decode(bytes));
+  if (be >= pairs * 0.8) return trimNul(new TextDecoder("utf-16be").decode(bytes));
+  return null;
+}
+
+/** JPEG comments and EXIF UserComment, including piexif's UNICODE (UTF-16BE) prefix. */
+export function decodeText(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return trimNul(new TextDecoder("utf-16le").decode(bytes.subarray(2)));
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return trimNul(new TextDecoder("utf-16be").decode(bytes.subarray(2)));
+  if (bytes.length >= 8 && samePrefix(bytes, UNICODE_PREFIX)) return trimNul(new TextDecoder("utf-16be").decode(bytes.subarray(8)));
+  if (bytes.length >= 8 && samePrefix(bytes, ASCII_PREFIX)) return trimNul(new TextDecoder("latin1").decode(bytes.subarray(8)));
+  if (bytes.length >= 8 && samePrefix(bytes, JIS_PREFIX)) {
+    try {
+      return trimNul(new TextDecoder("shift_jis").decode(bytes.subarray(8)));
+    } catch {
+      return trimNul(new TextDecoder("latin1").decode(bytes.subarray(8)));
+    }
+  }
+  const utf16 = obviousUtf16(bytes);
+  if (utf16) return utf16;
+  try {
+    return trimNul(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return trimNul(new TextDecoder("latin1").decode(bytes));
+  }
+}
+
+
 const HEX = "0123456789abcdef";
 
 export async function sha256Hex(data: Uint8Array): Promise<string> {
