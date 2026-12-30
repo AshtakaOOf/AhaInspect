@@ -332,10 +332,51 @@ function Sections({ items, defaultOpen }: { items: { title: string; content: Rea
   );
 }
 
+function ProvenanceBlock({ result }: { result: ReadResult }) {
+  const p = result.provenance;
+  if (!p) return null;
+  const rows: { key: string; value: string }[] = [];
+  if (p.isAiDisclosed || p.xmpFound) {
+    rows.push({
+      key: "ai_disclosure",
+      value: p.isAiDisclosed ? "Yes (IPTC)" : "XMP present (no AI disclosure tag)",
+    });
+  }
+  if (p.sourceTypeLabel) {
+    rows.push({
+      key: "digital_source_type",
+      value: p.digitalSourceType && p.digitalSourceType !== p.sourceTypeLabel
+        ? `${p.sourceTypeLabel} (${p.digitalSourceType})`
+        : p.sourceTypeLabel,
+    });
+  }
+  if (p.creatorTool) rows.push({ key: "creator_tool", value: p.creatorTool });
+  if (p.c2paPresent) rows.push({ key: "c2pa", value: "Present" });
+  if (p.containerCarrier) rows.push({ key: "metadata_carrier", value: p.containerCarrier });
+  if (p.stealthFound) {
+    rows.push({
+      key: "stealth_alpha",
+      value: p.stealthOnly ? "Recovered (container chunks stripped)" : "Present",
+    });
+  }
+  if (p.mooshieMarker) {
+    const m = p.mooshieMarker;
+    rows.push({
+      key: "mooshieui_marker",
+      value: [m.software, m.version ? `v${m.version}` : "", m.backend, m.source, m.model, m.generated].filter(Boolean).join(" · "),
+    });
+  }
+  return <KvTable rows={rows} />;
+}
+
 export function FileView({ file, magnify }: { file: OpenFile; magnify: number }) {
   const result = file.result;
+  const prov = result?.provenance;
+  const hasProvSignal = Boolean(
+    prov && (prov.xmpFound || prov.isAiDisclosed || prov.c2paPresent || prov.stealthFound || prov.mooshieMarker),
+  );
   const notes = [...(result?.generation?.notes ?? [])];
-  if (result && !result.generation && file.phase === "ready" && result.kind !== "model" && !(result.sections.length)) {
+  if (result && !result.generation && !hasProvSignal && file.phase === "ready" && result.kind !== "model" && !result.sections.length) {
     notes.push("No metadata found in this file.");
   }
   const general = [
@@ -359,6 +400,9 @@ export function FileView({ file, magnify }: { file: OpenFile; magnify: number })
     ];
     items.push({ title: "parameters", content: <KvTable rows={rows} /> });
     for (const group of generation.groups) items.push({ title: group.title, content: <KvTable rows={groupRows(group)} /> });
+  }
+  if (result && hasProvSignal) {
+    items.push({ title: "Provenance", content: <ProvenanceBlock result={result} /> });
   }
   if (result?.modelSpec) {
     items.push({
@@ -407,7 +451,7 @@ export function FileView({ file, magnify }: { file: OpenFile; magnify: number })
       {result?.modelSpec ? (
         <h2 className="metaType">ModelSpec</h2>
       ) : null}
-      {file.phase !== "reading" || result ? <Sections key={file.id} items={items} defaultOpen={result?.generation ? openIndex : 0} /> : null}
+      {file.phase !== "reading" || result ? <Sections key={file.id} items={items} defaultOpen={result?.generation || hasProvSignal ? openIndex : 0} /> : null}
     </div>
   );
 }

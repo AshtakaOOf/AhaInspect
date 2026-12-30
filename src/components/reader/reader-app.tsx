@@ -293,13 +293,13 @@ export function ReaderApp() {
           </button>
         </div>
         <p className="lede">
-          Generation settings from Automatic1111, Forge, SD.Next, InvokeAI, NovelAI, SwarmUI, and ComfyUI, including stealth pixel data. Camera EXIF and safetensors tensors are included. Files stay in this browser.
+          Generation settings from Automatic1111, Forge, SD.Next, InvokeAI, NovelAI, SwarmUI, MooshieUI, and ComfyUI, including stealth pixel data and IPTC/C2PA provenance across PNG, JPEG, WebP, JXL, AVIF, GIF, and MP4. Camera EXIF and safetensors tensors are included. Files stay in this browser.
         </p>
       </header>
 
       <p className="notice attention">
         <Icon name="info" />
-        <span>Nothing leaves this browser. Drop or paste a PNG, JPEG, WebP, or safetensors file.</span>
+        <span>Nothing leaves this browser. Drop or paste a PNG, JPEG, WebP, JXL, AVIF, GIF, MP4, or safetensors file.</span>
       </p>
       {note ? (
         <p className="notice warn">
@@ -337,7 +337,7 @@ export function ReaderApp() {
         ref={inputRef}
         type="file"
         multiple
-        accept=".png,.jpg,.jpeg,.webp,.gif,.avif,.bmp,.safetensors,image/*"
+        accept=".png,.jpg,.jpeg,.webp,.jxl,.gif,.avif,.mp4,.bmp,.safetensors,image/*,video/mp4"
         className="fileInput"
         hidden
         suppressHydrationWarning
