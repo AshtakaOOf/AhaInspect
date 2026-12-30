@@ -1,0 +1,595 @@
+.reader {
+  --bg: #fafafa;
+  --bg-1: #f0f0f0;
+  --bg-2: #e5e5e6;
+  --bg-3: #d4d4d6;
+  --fg: #383a42;
+  --muted: #a0a1a7;
+  --blue: #4078f2;
+  --red: #e45649;
+  --green: #50a14f;
+  --yellow: #c18401;
+  --orange: #986801;
+  --purple: #a626a4;
+  --cyan: #0184bc;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 28px 20px 48px;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+html.dark .reader {
+  --bg: #282c34;
+  --bg-1: #21252b;
+  --bg-2: #2c313a;
+  --bg-3: #3e4451;
+  --fg: #abb2bf;
+  --muted: #5c6370;
+  --blue: #61afef;
+  --red: #e06c75;
+  --green: #98c379;
+  --yellow: #e5c07b;
+  --orange: #d19a66;
+  --purple: #c678dd;
+  --cyan: #56b6c2;
+}
+
+.reader button,
+.reader input,
+.lightbox,
+.lightbox button {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.reader button:focus-visible,
+.reader input:focus-visible,
+.lightbox button:focus-visible {
+  background: var(--bg-3);
+  outline: none;
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.titleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.title {
+  margin: 0;
+  color: var(--fg);
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+
+.lede {
+  max-width: 40rem;
+  margin: 0;
+  color: var(--fg);
+  font-size: 14px;
+}
+
+.icon {
+  display: block;
+  flex: none;
+}
+
+.iconBtn,
+.tabClose,
+.clear,
+.textBtn,
+.sectionHead,
+.drop,
+.tabMain {
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.iconBtn {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  background: var(--bg-1);
+  color: var(--yellow);
+}
+
+.iconBtn:hover {
+  background: var(--bg-2);
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--bg-1);
+  color: var(--fg);
+  font-size: 13px;
+}
+
+.notice.attention {
+  background: #98c379;
+  color: #21252b;
+}
+
+.notice.attention .icon {
+  color: #21252b;
+}
+
+.notice.warn .icon {
+  color: var(--yellow);
+}
+
+.notice.bad {
+  background: var(--bg-1);
+}
+
+.notice.bad .icon,
+.notice.bad span {
+  color: var(--red);
+}
+
+.drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 112px;
+  padding: 20px;
+  background: var(--bg-1);
+  color: var(--fg);
+}
+
+.drop .icon {
+  color: var(--muted);
+}
+
+.drop strong {
+  font-weight: 500;
+}
+
+.drop span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.drop.isOver,
+.drop:hover {
+  background: var(--bg-2);
+}
+
+.fileInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.workspace {
+  background: var(--bg-1);
+}
+
+.empty,
+.restore {
+  margin: 0;
+  padding: 28px 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.restore {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.spin {
+  display: block;
+  color: var(--fg);
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tabRow {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  background: var(--bg);
+}
+
+.tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  background: var(--bg-1);
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  background: transparent;
+}
+
+.tab[data-active] {
+  background: var(--bg);
+}
+
+.tabMain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 26px 0 8px;
+  color: var(--muted);
+}
+
+.tabMain:has(.tabThumb) {
+  padding-left: 0;
+}
+
+.tab[data-active] .tabMain {
+  color: var(--fg);
+}
+
+.tab[data-active] .tabMain:has(.tabThumb) {
+  cursor: zoom-in;
+}
+
+.tabMain:hover {
+  color: var(--fg);
+  background: var(--bg-2);
+}
+
+.tab[data-active] .tabMain:hover {
+  background: var(--bg);
+}
+
+.tabThumb {
+  width: 40px;
+  height: 40px;
+  margin: 0;
+  object-fit: cover;
+  background: var(--bg-2);
+}
+
+.tab:not([data-active]) .tabThumb {
+  opacity: 0.45;
+}
+
+html.dark .tab:not([data-active]) .tabThumb {
+  opacity: 1;
+  filter: brightness(0.45);
+}
+
+.tab:not([data-active]) .tabMain:hover .tabThumb {
+  opacity: 1;
+  filter: none;
+}
+
+.tabName {
+  max-width: 9rem;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tabClose {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  width: 24px;
+  place-items: center;
+  color: var(--fg);
+}
+
+.tabClose:hover {
+  color: var(--red);
+  background: var(--bg-2);
+}
+
+.clear {
+  display: grid;
+  flex: none;
+  width: 40px;
+  place-items: center;
+  color: var(--muted);
+  background: var(--bg-1);
+}
+
+.clear:hover {
+  color: var(--red);
+  background: var(--bg-2);
+}
+
+.view {
+  width: 100%;
+  padding: 12px 0 0;
+  background: var(--bg);
+}
+
+.metaType {
+  margin: 0 10px 8px;
+  color: var(--fg);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.specThumb {
+  display: block;
+  width: 96px;
+  height: 96px;
+  margin: 8px 10px;
+  object-fit: cover;
+  background: var(--bg-1);
+}
+
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  background: var(--bg-1);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.sectionHead span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sectionHead:hover {
+  background: var(--bg-2);
+}
+
+.sectionHead[aria-expanded="false"] .icon {
+  transform: rotate(-90deg);
+}
+
+.sectionBody {
+  background: var(--bg);
+}
+
+.metaTable,
+.tensorTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.metaTable th,
+.metaTable td,
+.tensorTable th,
+.tensorTable td {
+  padding: 7px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.metaTable th,
+.tensorTable th {
+  color: var(--blue);
+  font-weight: 500;
+}
+
+.metaTable th {
+  width: 28%;
+}
+
+.metaTable td {
+  color: var(--fg);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.metaTable tr:nth-child(even),
+.tensorTable tbody tr:nth-child(even) {
+  background: var(--bg-1);
+}
+
+.metaTable pre {
+  margin: 0;
+  color: var(--green);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.long:not(.open) pre {
+  max-height: 4.8em;
+  overflow: hidden;
+}
+
+.longToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 0;
+  background: transparent;
+  color: var(--blue);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.longToggle .icon {
+  transform: rotate(-90deg);
+}
+
+.long.open .longToggle .icon {
+  transform: none;
+}
+
+.tensorWrap {
+  overflow: auto;
+}
+
+.filter {
+  width: min(100%, 20rem);
+  height: 32px;
+  margin: 8px;
+  padding: 0 10px;
+  background: var(--bg-1);
+  color: var(--fg);
+}
+
+.filter::placeholder {
+  color: var(--muted);
+}
+
+.textBtn {
+  margin: 4px 8px 8px;
+  padding: 6px 8px;
+  color: var(--blue);
+  font-size: 13px;
+}
+
+.textBtn:hover {
+  background: var(--bg-1);
+}
+
+.note {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgb(0 0 0 / 0.82);
+  cursor: default;
+  touch-action: none;
+  outline: none;
+}
+
+.lightbox img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  transform-origin: 0 0;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.lightbox.isDragging img {
+  cursor: grabbing;
+}
+
+.lightboxClose {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  display: grid;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  background: #2c313a;
+  color: #abb2bf;
+  cursor: pointer;
+}
+
+.lightboxClose:hover {
+  background: #3e4451;
+  color: #e06c75;
+}
+
+@media (max-width: 640px) {
+  .reader {
+    gap: 10px;
+    padding: 16px 12px 32px;
+  }
+
+  .lede {
+    font-size: 13px;
+  }
+
+  .tabName {
+    max-width: 6.5rem;
+  }
+
+  .tabMain {
+    padding-right: 36px;
+  }
+
+  .tabClose {
+    width: 36px;
+  }
+
+  .metaTable,
+  .metaTable tbody,
+  .metaTable tr,
+  .metaTable th,
+  .metaTable td {
+    display: block;
+    width: auto;
+  }
+
+  .metaTable th {
+    padding: 8px 10px 0;
+  }
+
+  .metaTable td {
+    padding: 2px 10px 8px;
+  }
+}
