@@ -311,7 +311,7 @@ function splitWeighted(token: string): { title: string; model?: string; clip?: s
   return { title: unwrapToken(match[1]), model: match[2], clip: match[3] };
 }
 
-function swarmLoras(loras: unknown, weights: unknown, clips?: unknown): { title: string; detail?: string }[] {
+function swarmLoras(loras: unknown, weights?: unknown, clips?: unknown): { title: string; detail?: string }[] {
   const names = listValues(loras);
   const weightList = listValues(weights);
   const clipList = listValues(clips);
