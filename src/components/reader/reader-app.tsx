@@ -406,6 +406,9 @@ export function ReaderApp() {
           <p className="empty">No files yet</p>
         )}
       </section>
+      <footer className="mt-auto pt-4 text-center text-xs">
+        MIT License · <a className="underline underline-offset-2" href="https://github.com/AshtakaOOf/AhaInspect">AshtakaOOf/AhaInspect</a>
+      </footer>
     </main>
   );
 }
