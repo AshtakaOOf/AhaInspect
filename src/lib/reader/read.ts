@@ -34,8 +34,12 @@ function pushTag(rows: MetaRow[], key: string, value: unknown) {
   if (!key || SKIP_TAG.test(key)) return;
   let text = "";
   if (isRecord(value) && "description" in value) {
-    const desc = value.description;
-    if (typeof desc === "string" || typeof desc === "number" || typeof desc === "boolean") text = String(desc).trim();
+    const decoded = decodeUserComment(value);
+    if (decoded) text = decoded;
+    else {
+      const desc = value.description;
+      if (typeof desc === "string" || typeof desc === "number" || typeof desc === "boolean") text = String(desc).trim();
+    }
   } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
     text = String(value).trim();
   }
@@ -250,9 +254,38 @@ function novelComment(text: string): string | null {
   return JSON.stringify(inner);
 }
 
+function decodeUserComment(value: unknown): string {
+  if (!isRecord(value)) return "";
+  const raw = value.value;
+  const bytes = raw instanceof Uint8Array
+    ? raw
+    : Array.isArray(raw) && raw.every((n) => typeof n === "number")
+      ? Uint8Array.from(raw)
+      : null;
+  if (!bytes || bytes.length < 10) return "";
+  const prefix = new TextDecoder("latin1").decode(bytes.subarray(0, 8));
+  if (prefix !== "UNICODE\0") return "";
+  const body = bytes.subarray(8, 8 + ((bytes.length - 8) & ~1));
+  let enc: "utf-16be" | "utf-16le" = "utf-16be";
+  if (body[0] === 0xff && body[1] === 0xfe) enc = "utf-16le";
+  else if (!(body[0] === 0xfe && body[1] === 0xff)) {
+    let evenZero = 0;
+    let oddZero = 0;
+    for (let i = 0; i + 1 < Math.min(body.length, 64); i += 2) {
+      if (body[i] === 0) evenZero++;
+      if (body[i + 1] === 0) oddZero++;
+    }
+    if (oddZero > evenZero) enc = "utf-16le";
+  }
+  return new TextDecoder(enc).decode(body).replace(/\0+$/g, "").trim();
+}
+
 function tagString(value: unknown): string {
   if (typeof value === "string") return value.trim();
-  if (!isRecord(value) || value.description == null) return "";
+  if (!isRecord(value)) return "";
+  const decoded = decodeUserComment(value);
+  if (decoded) return decoded;
+  if (value.description == null) return "";
   return String(value.description).trim();
 }
 

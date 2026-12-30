@@ -1,5 +1,11 @@
 import { asText, isRecord, tryJson } from "./bytes.ts";
 import { parseComfy } from "./comfy.ts";
+import {
+  decorateNovelAiWithMooshieMarker,
+  extendSwarmForMooshie,
+  isMooshiePayload,
+  parseMooshieMarker,
+} from "./mooshie.ts";
 import type { GenField, GenGroup, GenerationView, TextEntry } from "./types.ts";
 import { parseWebui } from "./webui.ts";
 
@@ -284,19 +290,44 @@ function unwrapToken(value: unknown): string {
   return text;
 }
 
-function swarmLoras(loras: unknown, weights: unknown): { title: string; detail?: string }[] {
+function numText(value: unknown): string {
+  const text = unwrapToken(value);
+  if (!text) return "";
+  const n = Number(text);
+  return Number.isFinite(n) ? String(n) : text;
+}
+
+function weightDetail(model: unknown, clip: unknown): string | undefined {
+  const modelText = numText(model);
+  if (!modelText) return undefined;
+  const clipText = numText(clip);
+  return clipText && clipText !== modelText ? `model ${modelText} · clip ${clipText}` : `weight ${modelText}`;
+}
+
+function splitWeighted(token: string): { title: string; model?: string; clip?: string } {
+  const entry = token.trim().replace(/^<lora:(.*)>$/i, "$1").trim();
+  const match = entry.match(/^(.*?):([-+]?(?:\d+\.?\d*|\.\d+))(?::([-+]?(?:\d+\.?\d*|\.\d+)))?$/);
+  if (!match) return { title: unwrapToken(entry) };
+  return { title: unwrapToken(match[1]), model: match[2], clip: match[3] };
+}
+
+function swarmLoras(loras: unknown, weights?: unknown, clips?: unknown): { title: string; detail?: string }[] {
   const names = listValues(loras);
   const weightList = listValues(weights);
+  const clipList = listValues(clips);
   const count = Math.max(names.length, weightList.length);
   const items: { title: string; detail?: string }[] = [];
   for (let i = 0; i < count; i++) {
     const entry = names[i];
-    const record = isRecord(entry) ? entry : null;
-    const title = record ? unwrapToken(record.name ?? record.lora ?? record.model ?? record.title) : unwrapToken(entry);
-    const weight = record?.weight ?? record?.strength ?? weightList[i];
-    const weightLabel = unwrapToken(weight);
-    if (!title && !weightLabel) continue;
-    items.push({ title: title || "LoRA", detail: weightLabel ? `weight ${weightLabel}` : undefined });
+    if (isRecord(entry)) {
+      const title = unwrapToken(entry.name ?? entry.lora ?? entry.model ?? entry.title);
+      const detail = weightDetail(entry.strength_model ?? entry.weight ?? entry.strength ?? weightList[i], entry.strength_clip ?? entry.clip ?? clipList[i]);
+      if (title || detail) items.push({ title: title || "LoRA", detail });
+      continue;
+    }
+    const split = splitWeighted(unwrapToken(entry));
+    const detail = weightDetail(split.model ?? weightList[i], split.clip ?? clipList[i]);
+    if (split.title || detail) items.push({ title: split.title || "LoRA", detail });
   }
   return items;
 }
@@ -315,10 +346,11 @@ function parseSwarm(data: Record<string, unknown>): GenerationView | null {
     primary.splice(1, 0, { label: "Size", value: `${asText(params.width)}×${asText(params.height)}` });
   }
   const groups: GenGroup[] = [];
-  const loraItems = swarmLoras(params.loras, params.loraweights);
+  const loraItems = swarmLoras(params.loras, params.loraweights, params.loratencweights);
   if (loraItems.length) {
     used.add("loras");
     used.add("loraweights");
+    used.add("loratencweights");
     groups.push({ title: "LoRAs", defaultOpen: true, items: loraItems });
   }
   if (Array.isArray(data.sui_models) && data.sui_models.length) {
@@ -345,7 +377,7 @@ function parseSwarm(data: Record<string, unknown>): GenerationView | null {
     .filter(([key, value]) => !used.has(key) && asText(value))
     .map(([key, value]) => ({ label: swarmLabel(key), value: asText(value) }));
   if (rest.length) groups.push({ title: "Other parameters", fields: rest, defaultOpen: false });
-  return {
+  const baseView: GenerationView = {
     source: "swarmui",
     label: "SwarmUI",
     stealth: false,
@@ -355,6 +387,7 @@ function parseSwarm(data: Record<string, unknown>): GenerationView | null {
     groups,
     notes: [],
   };
+  return isMooshiePayload(data) ? extendSwarmForMooshie(baseView, data, swarmLabel, swarmLoras) : baseView;
 }
 
 function parseFooocus(data: Record<string, unknown>): GenerationView | null {
@@ -418,7 +451,7 @@ function parseJsonRecord(data: Record<string, unknown>, key: string, software?: 
 }
 
 function scoreFor(view: GenerationView): number {
-  if (view.source === "swarmui") return 100;
+  if (view.source === "swarmui" || view.source === "mooshieui") return 100;
   if (view.source === "invokeai" || view.source === "novelai") return 90;
   if (view.source === "comfyui") return 88;
   if (view.source === "fooocus") return 80;
@@ -451,6 +484,8 @@ function parseBlob(text: string, key: string, software?: string): Hit | null {
 
 export function parseGeneration(entries: TextEntry[], stealth: string | null): GenerationView | null {
   const software = entries.find((entry) => entry.key.toLowerCase() === "software")?.value;
+  const mooshieRaw = entries.find((entry) => entry.key === "MooshieUI")?.value;
+  const mooshieMarker = mooshieRaw ? parseMooshieMarker(mooshieRaw) : null;
   const hits: Hit[] = [];
   const prompt = entries.find((entry) => entry.key === "prompt")?.value;
   const workflow = entries.find((entry) => entry.key === "workflow")?.value;
@@ -459,7 +494,7 @@ export function parseGeneration(entries: TextEntry[], stealth: string | null): G
     if (comfy) hits.push(hitFrom(comfy, prompt || workflow || "", prompt ? "prompt" : "workflow", false));
   }
   for (const entry of entries) {
-    if (entry.key === "prompt" || entry.key === "workflow") continue;
+    if (entry.key === "prompt" || entry.key === "workflow" || entry.key === "MooshieUI") continue;
     const hit = parseBlob(entry.value, entry.key, software);
     if (hit) hits.push(hit);
   }
@@ -472,6 +507,9 @@ export function parseGeneration(entries: TextEntry[], stealth: string | null): G
   const winner = hits[0];
   if (!winner) return null;
   const stealthHit = hits.some((hit) => hit.fromStealth);
+  if (winner.view.source === "novelai" && mooshieMarker) {
+    winner.view = decorateNovelAiWithMooshieMarker(winner.view, mooshieMarker);
+  }
   winner.view.stealth = stealthHit;
   winner.view.sourceKey = winner.key;
   winner.view.original = (winner.view.original || winner.raw).replace(/\r\n/g, "\n").trim();

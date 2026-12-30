@@ -162,6 +162,51 @@ describe("structured formats", () => {
     assert.equal(view?.fields.find((f) => f.label === "Seed")?.value, "42");
     assert.equal(view?.groups.find((g) => g.title === "LoRAs")?.items?.[0]?.title, "detail.safetensors");
   });
+
+  it("reads MooshieUI SwarmUI metadata, dual-weight LoRAs, detail segments, extra groups, and ComfyUI fallback", () => {
+    const mooshie = {
+      sui_image_params: { prompt: "shrine, <segment:yolo-face_yolov8n.pt,0.5,0.25>detailed eyes</segment>", negativeprompt: "lowres", model: "xl.safetensors", seed: "123", steps: "28", cfgscale: "6", sampler: "euler_ancestral", scheduler: "karras", width: 832, height: 1216, loras: "styleA.safetensors:0.80:0.60, styleB.safetensors:0.50:0.50" },
+      mooshie_extra: { software: "MooshieUI", model_architecture: "sdxl", recovered: "watermark", upscale_tiling: "true", controlnet_preset: "depth", video_engine: "ltx25" },
+      mooshie_comfy_partner: { model_id: "kling" },
+      mooshie_scene: { draft_id: "d-1", created_unix: 1798600000 },
+    };
+    const comfy = { "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "xl.safetensors" } }, "6": { class_type: "CLIPTextEncode", inputs: { text: "shrine", clip: ["4", 1] } }, "3": { class_type: "KSampler", inputs: { seed: 123, steps: 28, cfg: 6, sampler_name: "euler_ancestral", scheduler: "karras", denoise: 1, model: ["4", 0], positive: ["6", 0], negative: ["6", 0] } } };
+    const view = parseGeneration([{ key: "parameters", value: JSON.stringify(mooshie) }, { key: "prompt", value: JSON.stringify(comfy) }], null);
+    assert.equal(view?.source, "mooshieui");
+    assert.equal(view?.label, "MooshieUI");
+    assert.deepEqual(view?.groups.find((g) => g.title === "LoRAs")?.items, [{ title: "styleA.safetensors", detail: "model 0.8 · clip 0.6" }, { title: "styleB.safetensors", detail: "weight 0.5" }]);
+    assert.equal(view?.groups.find((g) => g.title === "Detail segments")?.items?.[0]?.title, "yolo-face_yolov8n.pt");
+    assert.equal(view?.groups.find((g) => g.title === "Upscale")?.fields?.find((f) => f.label === "Tiling")?.value, "true");
+    assert.equal(view?.groups.find((g) => g.title === "ControlNet")?.fields?.find((f) => f.label === "Preset")?.value, "depth");
+    assert.equal(view?.groups.find((g) => g.title === "Video")?.fields?.find((f) => f.label === "Engine")?.value, "ltx25");
+    assert.equal(view?.groups.find((g) => g.title === "Comfy Partner")?.fields?.find((f) => f.label === "Model id")?.value, "kling");
+    assert.equal(view?.groups.find((g) => g.title === "Scene Director")?.fields?.find((f) => f.label === "Draft id")?.value, "d-1");
+    assert.equal(view?.groups.find((g) => g.title === "MooshieUI")?.fields?.find((f) => f.label === "Model architecture")?.value, "sdxl");
+    assert.match(view?.notes[0] ?? "", /Recovered via watermark/i);
+    assert.equal(view?.groups.find((g) => g.title === "Also embedded · ComfyUI")?.defaultOpen, true);
+  });
+
+  it("reads MooshieUI NovelAI post-processed JSON and verbatim NovelAI marker with nested stealth", () => {
+    const post = {
+      sui_image_params: { prompt: "night cafe", negativeprompt: "lowres", model: "nai-diffusion-4-5-full", seed: "4455", steps: "28", cfgscale: "5", width: 832, height: 1216 },
+      mooshie_extra: { software: "MooshieUI", backend: "novelai", novelai_cfg_rescale: "0.35", novelai_characters: JSON.stringify([{ prompt: "silver hair", negative_prompt: "hat", center: { x: 0.3, y: 0.5 }, enabled: true }]), local_loras: "detailer.safetensors:0.5:0.5", face_detail: "yolo-face_yolov8n.pt" },
+    };
+    const postView = parseGeneration([{ key: "parameters", value: JSON.stringify(post) }], null);
+    assert.equal(postView?.label, "MooshieUI (NovelAI)");
+    assert.equal(postView?.groups.find((g) => g.title === "NovelAI")?.fields?.find((f) => f.label === "Cfg rescale")?.value, "0.35");
+    assert.equal(postView?.groups.find((g) => g.title === "Characters")?.items?.[0]?.title, "silver hair");
+    assert.equal(postView?.groups.find((g) => g.title === "Local post-processing")?.items?.[0]?.title, "detailer.safetensors");
+    assert.equal(postView?.groups.find((g) => g.title === "Local post-processing")?.fields?.find((f) => f.label === "Face detail")?.value, "yolo-face_yolov8n.pt");
+
+    const stealthWrap = JSON.stringify({ Software: "NovelAI", Source: "NovelAI Diffusion V5 93F4BD30", Comment: JSON.stringify({ prompt: "twilight", uc: "lowres", steps: 14, sampler: "k_euler_ancestral", scale: 5, width: 832, height: 1216 }) });
+    const marker = JSON.stringify({ software: "MooshieUI", version: "2.4.5", backend: "novelai", model: "nai-diffusion-5-full", source: "ui" });
+    const marked = parseGeneration([{ key: "Software", value: "NovelAI" }, { key: "MooshieUI", value: marker }], stealthWrap);
+    assert.equal(marked?.source, "mooshieui");
+    assert.equal(marked?.label, "MooshieUI (NovelAI)");
+    assert.equal(marked?.prompt, "twilight");
+    assert.equal(marked?.fields.find((f) => f.label === "Model")?.value, "nai-diffusion-5-full");
+    assert.equal(marked?.groups.find((g) => g.title === "MooshieUI")?.fields?.find((f) => f.label === "Version")?.value, "2.4.5");
+  });
 });
 
 describe("png, jpeg, and stealth", () => {
@@ -226,6 +271,53 @@ describe("png, jpeg, and stealth", () => {
     assert.equal(comfySource?.rows.some((row) => row.key === "parameters"), true);
     assert.equal(comfySource?.rows.some((row) => row.key === "workflow"), true);
     assert.equal(comfySource?.rows.some((row) => row.key === "prompt"), false);
+  });
+
+  it("reads UTF-16BE EXIF UserComment from a WebP", async () => {
+    const json = JSON.stringify({
+      sui_image_params: { prompt: "misty lake", negativeprompt: "blur", model: "anima.safetensors", seed: "99", steps: "20", cfgscale: "4", width: 832, height: 1216 },
+      mooshie_extra: { software: "MooshieUI", model_architecture: "anima" },
+    });
+    const uc = new Uint8Array(8 + json.length * 2);
+    uc.set(new TextEncoder().encode("UNICODE\0"), 0);
+    for (let i = 0; i < json.length; i++) {
+      const code = json.charCodeAt(i);
+      uc[8 + i * 2] = code >> 8;
+      uc[8 + i * 2 + 1] = code & 0xff;
+    }
+    const tiff = new Uint8Array(44 + uc.length);
+    const dv = new DataView(tiff.buffer);
+    tiff.set([0x49, 0x49, 0x2a, 0x00], 0);
+    dv.setUint32(4, 8, true);
+    dv.setUint16(8, 1, true);
+    dv.setUint16(10, 0x8769, true); dv.setUint16(12, 4, true); dv.setUint32(14, 1, true); dv.setUint32(18, 26, true);
+    dv.setUint16(26, 1, true);
+    dv.setUint16(28, 0x9286, true); dv.setUint16(30, 7, true); dv.setUint32(32, uc.length, true); dv.setUint32(36, 44, true);
+    tiff.set(uc, 44);
+    const chunk = (tag: string, data: Uint8Array) => {
+      const out = new Uint8Array(8 + data.length + (data.length & 1));
+      out.set(new TextEncoder().encode(tag), 0);
+      new DataView(out.buffer).setUint32(4, data.length, true);
+      out.set(data, 8);
+      return out;
+    };
+    const vp8x = chunk("VP8X", new Uint8Array([0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    const vp8l = chunk("VP8L", new Uint8Array([0x2f, 0, 0, 0, 0, 0, 0, 0]));
+    const exif = chunk("EXIF", tiff);
+    const webp = new Uint8Array(12 + vp8x.length + vp8l.length + exif.length);
+    webp.set(new TextEncoder().encode("RIFF"), 0);
+    new DataView(webp.buffer).setUint32(4, webp.length - 8, true);
+    webp.set(new TextEncoder().encode("WEBP"), 8);
+    webp.set(vp8x, 12);
+    webp.set(vp8l, 12 + vp8x.length);
+    webp.set(exif, 12 + vp8x.length + vp8l.length);
+
+    const res = await readFileMetadata(new Blob([webp], { type: "image/webp" }), "mooshie.webp");
+    assert.equal(res.generation?.source, "mooshieui");
+    assert.equal(res.generation?.label, "MooshieUI");
+    assert.equal(res.generation?.prompt, "misty lake");
+    assert.equal(res.generation?.groups.find((g) => g.title === "MooshieUI")?.fields?.find((f) => f.label === "Model architecture")?.value, "anima");
+    assert.equal(res.sections.some((s) => s.rows.some((r) => r.value.includes("[Unicode encoded text]"))), false);
   });
 });
 
