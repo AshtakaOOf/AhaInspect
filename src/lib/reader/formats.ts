@@ -358,7 +358,7 @@ export function parseGeneration(entries: TextEntry[], stealth: string | null): G
   const ctx: NovelContext = {
     software: findEntry("Software"),
     source: findEntry("Source"),
-    generationTime: findEntry("Generation time"),
+    generationTime: findEntry("Generation time") ?? findEntry("Generation_time"),
     description: findEntry("Description"),
     title: findEntry("Title"),
     artist: findEntry("Artist"),

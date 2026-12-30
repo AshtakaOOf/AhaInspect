@@ -37,6 +37,7 @@ const REF_TYPES: Record<string, string> = { character: "Character", character_ma
 const SOURCE_PREFIX = /^(?:NovelAI Diffusion|DiffusionModelMetaName\.NAIv4next|Stable Diffusion(?:\s+XL)?)\s+/i;
 const AXIS = [0.1, 0.3, 0.5, 0.7, 0.9];
 const rnd = (n: number) => Math.round(n * 1000) / 1000;
+const cleanTime = (v?: string) => { const t = v?.trim() ?? ""; return !t || /e-/i.test(t) || (Number.isFinite(Number(t)) && Number(t) < 0.05) ? "" : t; };
 const fld = (label: string, v: unknown): GenField | null => { const t = asText(v).trim(); return t && t !== "null" && t !== "undefined" ? { label, value: t } : null; };
 const clean = (rows: (GenField | null)[]): GenField[] => rows.filter((r): r is GenField => !!r);
 const isB64 = (v: unknown): v is string => typeof v === "string" && v.trim().length >= 256 && !/\s/.test(v.trim()) && /^(?:data:image\/[a-z0-9.+-]+;base64,)?[A-Za-z0-9+/_-]+=*$/.test(v.trim());
@@ -129,20 +130,21 @@ function refGroups(data: Record<string, unknown>, used: Set<string>): GenGroup[]
 
 export function parseNovelAi(data: Record<string, unknown>, key: string, ctx: NovelContext = {}): GenerationView | null {
   if ("sui_image_params" in data) return null;
-  const sw = asText(data.Software || ctx.software).toLowerCase();
+  const effSw = ctx.software?.trim() || asText(data.Software).trim() || undefined;
+  const sw = (effSw ?? "").toLowerCase();
   const srcRaw = asText(data.Source || ctx.source);
   if ((sw.includes("novelai") || srcRaw.toLowerCase().includes("novelai") || SOURCE_PREFIX.test(srcRaw)) && data.Comment != null && !("uc" in data) && !("v4_prompt" in data) && !("actual_prompts" in data)) {
     const inner = isRecord(data.Comment) ? data.Comment : tryJson(asText(data.Comment));
-    if (isRecord(inner)) return parseNovelAi(inner, "Comment", { software: asText(data.Software) || ctx.software, source: asText(data.Source) || ctx.source, generationTime: asText(data["Generation time"]) || ctx.generationTime, description: asText(data.Description) || ctx.description, title: asText(data.Title) || ctx.title, artist: asText(data.Artist) || ctx.artist, copyright: asText(data.Copyright) || ctx.copyright });
+    if (isRecord(inner)) return parseNovelAi(inner, "Comment", { software: ctx.software || asText(data.Software), source: ctx.source || asText(data.Source), generationTime: ctx.generationTime || asText(data["Generation time"] || data.Generation_time), description: ctx.description || asText(data.Description), title: ctx.title || asText(data.Title), artist: ctx.artist || asText(data.Artist), copyright: ctx.copyright || asText(data.Copyright) });
   }
-  const effSrc = ctx.source?.trim() || (ctx.software && SOURCE_PREFIX.test(ctx.software.trim()) ? ctx.software.trim() : undefined);
+  const effSrc = ctx.source?.trim() || asText(data.Source).trim() || (effSw && SOURCE_PREFIX.test(effSw) ? effSw : undefined);
   const reqTool = typeof data.req_type === "string" ? data.req_type.trim().toLowerCase() : "";
   const isTool = reqTool in TOOLS;
-  const hinted = (ctx.software ?? "").toLowerCase().includes("novel") || (effSrc ?? "").toLowerCase().includes("novel") || (effSrc ? SOURCE_PREFIX.test(effSrc) : false) || key === "Comment" || key === "Description" || key === "stealth" || ["signed_hash", "v4_prompt", "actual_prompts", "params_version", "tag_hint_qt", "tag_hint_uc_preset", "director_reference_descriptions", "director_reference", "reference_strength_multiple"].some((k) => k in data);
+  const hinted = (effSw ?? "").toLowerCase().includes("novel") || (effSrc ?? "").toLowerCase().includes("novel") || (effSrc ? SOURCE_PREFIX.test(effSrc) : false) || key === "Comment" || key === "Description" || key === "stealth" || ["signed_hash", "v4_prompt", "actual_prompts", "params_version", "tag_hint_qt", "tag_hint_uc_preset", "director_reference_descriptions", "director_reference", "reference_strength_multiple"].some((k) => k in data);
   const looks = ("uc" in data && ["sampler", "noise_schedule", "steps", "scale", "seed"].some((k) => k in data)) || "v4_prompt" in data || "actual_prompts" in data || isTool || (("request_type" in data || "signed_hash" in data) && ["steps", "seed", "prompt", "signed_hash", "width"].some((k) => k in data));
   if (!hinted || !looks) return null;
 
-  const used = new Set(["prompt", "uc", "negative_prompt", "v4_prompt", "v4_negative_prompt", "characterPrompts", "actual_prompts", "model", "width", "height", "seed", "steps", "scale", "cfg_rescale", "sampler", "noise_schedule", "sm", "sm_dyn", "autoSmea", "dynamic_thresholding", "uncond_scale", "skip_cfg_above_sigma", "tag_hint_qt", "qualityPresetId", "qualityToggle", "quality_toggle", "tag_hint_uc_preset", "ucPresetId", "ucPreset", "use_coords", "legacy_uc", "tag_hint_transparent_background", "straight_alpha", "request_type", "params_version", "version", "signed_hash", "reference_information"]);
+  const used = new Set(["prompt", "uc", "negative_prompt", "v4_prompt", "v4_negative_prompt", "characterPrompts", "actual_prompts", "model", "width", "height", "seed", "steps", "scale", "cfg_rescale", "sampler", "noise_schedule", "sm", "sm_dyn", "autoSmea", "dynamic_thresholding", "uncond_scale", "skip_cfg_above_sigma", "tag_hint_qt", "qualityPresetId", "qualityToggle", "quality_toggle", "tag_hint_uc_preset", "ucPresetId", "ucPreset", "use_coords", "legacy_uc", "tag_hint_transparent_background", "straight_alpha", "request_type", "params_version", "version", "signed_hash", "reference_information", "Software", "Source", "Generation_time", "Generation time", "Description", "Title", "Artist", "Copyright"]);
   const v4p = isRecord(data.v4_prompt) ? data.v4_prompt : null;
   const v4n = isRecord(data.v4_negative_prompt) ? data.v4_negative_prompt : null;
   const useCoords = typeof v4p?.use_coords === "boolean" ? v4p.use_coords : typeof data.use_coords === "boolean" ? data.use_coords : undefined;
@@ -206,16 +208,19 @@ export function parseNovelAi(data: Record<string, unknown>, key: string, ctx: No
   const qt = typeof data.tag_hint_qt === "number" ? (QT_HINTS[data.tag_hint_qt] ?? String(data.tag_hint_qt)) : typeof data.qualityPresetId === "string" ? data.qualityPresetId : data.qualityToggle ?? data.quality_toggle;
   const ucP = typeof data.tag_hint_uc_preset === "number" ? (UC_HINTS[data.tag_hint_uc_preset] ?? `Legacy (${data.tag_hint_uc_preset})`) : typeof data.ucPresetId === "string" ? data.ucPresetId : typeof data.ucPreset === "number" ? (({ 0: "Heavy", 1: "Light", 2: mod.id === "nai-diffusion-3" || mod.id === "nai-diffusion-4-curated-preview" ? "Human Focus" : "None", 3: "None" } as Record<number, string>)[data.ucPreset] ?? `Preset ${data.ucPreset}`) : undefined;
   const variety = "skip_cfg_above_sigma" in data ? (typeof data.skip_cfg_above_sigma === "number" ? `Enabled (sigma ${data.skip_cfg_above_sigma})` : data.skip_cfg_above_sigma === null ? "Off" : data.skip_cfg_above_sigma) : undefined;
+  const refs = Array.isArray(data.reference_image_multiple) ? data.reference_image_multiple.filter((item) => asText(item)).length : 0;
+  const refStrength = Array.isArray(data.reference_strength_multiple) ? data.reference_strength_multiple.map(asText).filter(Boolean).join(", ") : "";
+  const genTime = cleanTime(ctx.generationTime || asText(data.Generation_time || data["Generation time"]));
   return {
     source: "novelai", label: "NovelAI", stealth: false, prompt, negative,
     fields: clean([
-      fld("Model", mod.id), fld("Model name", mod.name && mod.name !== mod.id ? mod.name : undefined), fld("Model hash", mod.hash), fld("Model variant", mod.variant && !mod.name?.includes(mod.variant) ? mod.variant : undefined), fld("Effort", mod.effort),
+      fld("Model", mod.id), fld("Model name", mod.name && mod.name !== mod.id ? mod.name : undefined), fld("Model hash", mod.hash), fld("Model variant", mod.variant && !mod.name?.includes(mod.variant) ? mod.variant : undefined), fld("Effort", mod.effort), fld("Software", effSw && effSw !== mod.id ? effSw : undefined),
       fld("Size", data.width && data.height ? `${asText(data.width)}×${asText(data.height)}` : ""), fld("Seed", data.seed), fld("Steps", data.steps), fld("Guidance", data.scale), fld("CFG rescale", data.cfg_rescale), fld("Sampler", data.sampler), fld("Noise schedule", data.noise_schedule),
       fld("Variety+", variety), fld("SMEA", data.sm), fld("SMEA dyn", data.sm_dyn), fld("Auto SMEA", data.autoSmea), fld("Dynamic thresholding", data.dynamic_thresholding), fld("Uncond scale", data.uncond_scale === 0 && isV5 ? "0 (unused on V5)" : data.uncond_scale),
       fld("Quality toggle", qt), fld("UC preset", ucP), fld("Character coords", useCoords), fld("Character order", typeof v4p?.use_order === "boolean" ? v4p.use_order : undefined), fld("Legacy UC", typeof v4p?.legacy_uc === "boolean" ? v4p.legacy_uc : typeof v4n?.legacy_uc === "boolean" ? v4n.legacy_uc : typeof data.legacy_uc === "boolean" ? data.legacy_uc : undefined),
       fld("Transparent background", typeof data.tag_hint_transparent_background === "boolean" ? data.tag_hint_transparent_background : isV5 && prompt.toLowerCase().includes("transparent background") ? "Yes (prompt tag)" : undefined),
       fld("Straight alpha", data.straight_alpha), fld("Request type", reqType), fld("Params version", data.params_version ?? data.version),
-      fld("Source tag", effSrc && effSrc !== mod.id ? effSrc : undefined), fld("Title", ctx.title?.trim() && ctx.title.trim() !== "AI generated image" ? ctx.title.trim() : undefined), fld("Generation time", ctx.generationTime), fld("Artist", ctx.artist), fld("Copyright", ctx.copyright),
+      fld("References", refs ? String(refs) : undefined), fld("Reference strength", refStrength), fld("Source", effSrc && effSrc !== mod.id && effSrc !== effSw ? effSrc : undefined), fld("Title", ctx.title?.trim() && ctx.title.trim() !== "AI generated image" ? ctx.title.trim() : undefined), fld("Generation time", genTime), fld("Artist", ctx.artist), fld("Copyright", ctx.copyright),
     ]),
     groups,
     notes: data.signed_hash ? ["Signed hash is present. This reader does not verify it."] : [],
@@ -223,13 +228,15 @@ export function parseNovelAi(data: Record<string, unknown>, key: string, ctx: No
 }
 
 export function parseNovelAiMinimal(ctx: NovelContext): GenerationView | null {
-  const effSrc = ctx.source?.trim() || (ctx.software && SOURCE_PREFIX.test(ctx.software.trim()) ? ctx.software.trim() : undefined);
-  if (!(ctx.software ?? "").toLowerCase().includes("novelai") && !effSrc) return null;
-  if (!effSrc && !ctx.description?.trim() && !ctx.title?.trim() && !ctx.generationTime?.trim()) return null;
+  const effSw = ctx.software?.trim() || undefined;
+  const effSrc = ctx.source?.trim() || (effSw && SOURCE_PREFIX.test(effSw) ? effSw : undefined);
+  if (!(effSw ?? "").toLowerCase().includes("novelai") && !effSrc) return null;
+  const genTime = cleanTime(ctx.generationTime);
+  if (!effSrc && !ctx.description?.trim() && !ctx.title?.trim() && !genTime) return null;
   const mod = resolveNovelAiSource(effSrc);
   return {
     source: "novelai", label: "NovelAI", stealth: false, prompt: ctx.description?.trim() ?? "", negative: "",
-    fields: clean([fld("Model", mod.id), fld("Model name", mod.name && mod.name !== mod.id ? mod.name : undefined), fld("Model hash", mod.hash), fld("Effort", mod.effort), fld("Source tag", effSrc && effSrc !== mod.id ? effSrc : undefined), fld("Title", ctx.title?.trim() && ctx.title.trim() !== "AI generated image" ? ctx.title.trim() : undefined), fld("Generation time", ctx.generationTime), fld("Artist", ctx.artist), fld("Copyright", ctx.copyright)]),
+    fields: clean([fld("Model", mod.id), fld("Model name", mod.name && mod.name !== mod.id ? mod.name : undefined), fld("Model hash", mod.hash), fld("Effort", mod.effort), fld("Software", effSw && effSw !== mod.id ? effSw : undefined), fld("Source", effSrc && effSrc !== mod.id && effSrc !== effSw ? effSrc : undefined), fld("Title", ctx.title?.trim() && ctx.title.trim() !== "AI generated image" ? ctx.title.trim() : undefined), fld("Generation time", genTime), fld("Artist", ctx.artist), fld("Copyright", ctx.copyright)]),
     groups: [], notes: ["Parsed from NovelAI PNG chunks (no Comment JSON payload)."],
     sourceKey: ctx.source ? "Source" : ctx.description ? "Description" : "Software",
   };
