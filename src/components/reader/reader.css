@@ -504,6 +504,35 @@ html.dark .tab:not([data-active]) .tabThumb {
   background: var(--bg-1);
 }
 
+.textBtn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.provActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 6px 10px 10px;
+  background: var(--bg-1);
+}
+
+.provActions .textBtn {
+  margin: 0;
+  padding: 6px 10px;
+  background: var(--bg);
+}
+
+.provActions .textBtn:hover:not(:disabled) {
+  background: var(--bg-2);
+}
+
+.provHint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .note {
   margin: 0 0 10px;
   color: var(--muted);

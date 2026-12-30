@@ -145,8 +145,49 @@ const COMFY_WORKFLOW = {
   ],
 };
 
+const MOOSHIE = {
+  sui_image_params: {
+    prompt: "a fox curled up by a lantern, soft moonlight, <segment:yolo-face_yolov8n.pt,0.5,0.25>detailed eyes</segment>",
+    negativeprompt: "blurry, watermark",
+    model: "illustrious-xl-v2.safetensors",
+    vae: "sdxl-vae.safetensors",
+    seed: "88442211",
+    steps: "28",
+    cfgscale: "5.5",
+    sampler: "euler_ancestral",
+    scheduler: "karras",
+    width: 832,
+    height: 1216,
+    generationmode: "txt2img",
+    loras: "lantern-glow.safetensors:0.75:0.65",
+    upscalemodel: "4x-UltraSharp.pth",
+    upscalescale: "2",
+    upscaledenoise: "0.35",
+    mooshie_version: "2.4.5",
+  },
+  sui_extra_data: {
+    date: "2026-12-30",
+    generation_time: "3.8 sec",
+  },
+  mooshie_extra: {
+    software: "MooshieUI",
+    model_architecture: "sdxl",
+    upscale_steps: "12",
+    upscale_tiling: "true",
+    upscale_tile_size: "512",
+    controlnet_preset: "canny",
+    controlnet_strength: "0.75",
+    smart_guidance: "true",
+    source: "ui",
+  },
+};
+
+const MOOSHIE_XMP =
+  '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:iptcExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" iptcExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"/></rdf:RDF></x:xmpmeta><?xpacket end="w"?>';
+
 export async function buildExamples(): Promise<File[]> {
   const novel = JSON.stringify(NOVEL);
+  const mooshie = JSON.stringify(MOOSHIE);
   return Promise.all([
     png("example-automatic1111.png", 1, [{ keyword: "parameters", text: A1111 }]),
     png("example-forge.png", 2, [{ keyword: "parameters", text: FORGE }]),
@@ -154,7 +195,16 @@ export async function buildExamples(): Promise<File[]> {
     png("example-invokeai.png", 4, [{ keyword: "invokeai_metadata", text: JSON.stringify(INVOKE) }]),
     png("example-novelai-stealth.png", 5, [{ keyword: "Software", text: "NovelAI" }], novel),
     png("example-swarmui.png", 6, [{ keyword: "parameters", text: JSON.stringify(SWARM) }]),
-    png("example-comfyui.png", 7, [
+    png(
+      "example-mooshieui.png",
+      7,
+      [
+        { keyword: "parameters", text: mooshie },
+        { keyword: "XML:com.adobe.xmp", text: MOOSHIE_XMP },
+      ],
+      mooshie,
+    ),
+    png("example-comfyui.png", 8, [
       { keyword: "prompt", text: JSON.stringify(COMFY_PROMPT) },
       { keyword: "workflow", text: JSON.stringify(COMFY_WORKFLOW) },
     ]),

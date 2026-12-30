@@ -18,7 +18,40 @@ export type GenerationSource =
   | "novelai"
   | "swarmui"
   | "comfyui"
-  | "fooocus";
+  | "fooocus"
+  | "mooshieui";
+
+export type ContainerFormat =
+  | "png"
+  | "jpeg"
+  | "webp"
+  | "jxl"
+  | "mp4"
+  | "avif"
+  | "gif"
+  | "unknown";
+
+export type MooshieMarkerInfo = {
+  software: string;
+  version?: string;
+  backend?: string;
+  model?: string;
+  generated?: string;
+  source?: string;
+};
+
+export type ProvenanceInfo = {
+  xmpFound: boolean;
+  isAiDisclosed: boolean;
+  digitalSourceType: string | null;
+  sourceTypeLabel: string | null;
+  creatorTool: string | null;
+  c2paPresent: boolean;
+  stealthFound: boolean;
+  stealthOnly: boolean;
+  containerCarrier: string | null;
+  mooshieMarker: MooshieMarkerInfo | null;
+};
 
 export type GenerationView = {
   source: GenerationSource;
@@ -58,12 +91,14 @@ export type TensorRow = {
 };
 
 export type ReadResult = {
-  kind: "image" | "model" | "other";
+  kind: "image" | "video" | "model" | "other";
+  format?: ContainerFormat;
   mime: string;
   width?: number;
   height?: number;
   color?: string;
   generation: GenerationView | null;
+  provenance?: ProvenanceInfo;
   sections: MetaSection[];
   tensors?: TensorRow[];
   tensorSummary?: { count: number; params: bigint; dtypes: string[] };

@@ -1,7 +1,21 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { formatBytes, formatParams } from "@/lib/reader/bytes";
-import type { GenField, GenGroup, GenerationView, MetaSection, ReadResult } from "@/lib/reader/types";
+import { computeBlobPerceptualHash } from "@/lib/reader/fingerprint";
+import {
+  isTrustMarkCached,
+  scanTrustMark,
+  type TrustMarkProgress,
+  type TrustMarkScanResult,
+} from "@/lib/reader/trustmark";
+import type {
+  ContainerFormat,
+  GenField,
+  GenGroup,
+  GenerationView,
+  MetaSection,
+  ReadResult,
+} from "@/lib/reader/types";
 import { Icon } from "./icon";
 import "./reader.css";
 
@@ -332,10 +346,184 @@ function Sections({ items, defaultOpen }: { items: { title: string; content: Rea
   );
 }
 
+const TRUSTMARK_FORMATS = new Set<ContainerFormat>(["png", "webp", "jpeg", "avif"]);
+
+function formatProgressLabel(progress: TrustMarkProgress): string {
+  if (progress.phase === "downloading") {
+    const pct =
+      progress.loaded && progress.total
+        ? Math.min(100, Math.round((progress.loaded / progress.total) * 100))
+        : 0;
+    return `Downloading decoder_P.onnx (${pct}%)…`;
+  }
+  if (progress.phase === "verifying") return "Verifying SHA-256 checksum…";
+  if (progress.phase === "loading") return "Loading ONNX Runtime…";
+  return "Scanning pixels…";
+}
+
+function ProvenanceBlock({ file, result }: { file: OpenFile; result: ReadResult }) {
+  const [cached, setCached] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [progress, setProgress] = useState<TrustMarkProgress | null>(null);
+  const [tmResult, setTmResult] = useState<TrustMarkScanResult | null>(null);
+  const [tmError, setTmError] = useState<string | null>(null);
+  const [phash, setPhash] = useState<string | null>(null);
+  const activeIdRef = useRef(file.id);
+
+  useEffect(() => {
+    activeIdRef.current = file.id;
+    setScanning(false);
+    setProgress(null);
+    setTmResult(null);
+    setTmError(null);
+    setPhash(null);
+    let cancelled = false;
+    void isTrustMarkCached().then((hit) => {
+      if (!cancelled) setCached(hit);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [file.id]);
+
+  const canScanTrustmark = !!result.format && TRUSTMARK_FORMATS.has(result.format);
+
+  async function runScan() {
+    if (scanning || !canScanTrustmark) return;
+    const targetId = file.id;
+    setScanning(true);
+    setTmError(null);
+    setProgress({ phase: "downloading", loaded: 0, total: 47_400_467 });
+    try {
+      const [tm, fp] = await Promise.all([
+        scanTrustMark(file.blob, (next) => {
+          if (activeIdRef.current === targetId) setProgress(next);
+        }),
+        computeBlobPerceptualHash(file.blob).catch(() => null),
+      ]);
+      if (activeIdRef.current !== targetId) return;
+      setTmResult(tm);
+      setPhash(fp);
+      setCached(true);
+    } catch (err: unknown) {
+      if (activeIdRef.current === targetId) {
+        setTmError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (activeIdRef.current === targetId) {
+        setScanning(false);
+        setProgress(null);
+      }
+    }
+  }
+
+  const p = result.provenance;
+  const rows: { key: string; value: string }[] = [];
+  if (p) {
+    if (p.isAiDisclosed || p.xmpFound) {
+      rows.push({
+        key: "ai_disclosure",
+        value: p.isAiDisclosed ? "Yes (IPTC)" : "XMP present (no AI disclosure tag)",
+      });
+    }
+    if (p.sourceTypeLabel) {
+      rows.push({
+        key: "digital_source_type",
+        value:
+          p.digitalSourceType && p.digitalSourceType !== p.sourceTypeLabel
+            ? `${p.sourceTypeLabel} (${p.digitalSourceType})`
+            : p.sourceTypeLabel,
+      });
+    }
+    if (p.creatorTool) rows.push({ key: "creator_tool", value: p.creatorTool });
+    if (p.c2paPresent) rows.push({ key: "c2pa", value: "Present" });
+    if (p.containerCarrier) rows.push({ key: "metadata_carrier", value: p.containerCarrier });
+    if (p.stealthFound) {
+      rows.push({
+        key: "stealth_alpha",
+        value: p.stealthOnly ? "Recovered (container chunks stripped)" : "Present",
+      });
+    }
+    if (p.mooshieMarker) {
+      const m = p.mooshieMarker;
+      const summary = [
+        m.software,
+        m.version ? `v${m.version}` : "",
+        m.backend,
+        m.source,
+        m.model,
+        m.generated,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      rows.push({ key: "mooshieui_marker", value: summary });
+    }
+  }
+  if (phash) rows.push({ key: "perceptual_hash", value: phash });
+  if (tmResult) {
+    rows.push({
+      key: "trustmark_status",
+      value:
+        tmResult.status === "mooshieui"
+          ? "MooshieUI TrustMark (Bch5)"
+          : tmResult.status === "third_party"
+            ? `Third-party TrustMark (${tmResult.version ?? "BCH"})`
+            : "No readable TrustMark P watermark",
+    });
+    if (tmResult.mooshieIdHex) {
+      rows.push({ key: "trustmark_id", value: tmResult.mooshieIdHex });
+    }
+  }
+
+  return (
+    <div>
+      <KvTable rows={rows} />
+      {canScanTrustmark ? (
+        <div className="provActions">
+          <button
+            type="button"
+            className="textBtn"
+            disabled={scanning}
+            onClick={() => void runScan()}
+          >
+            {scanning
+              ? formatProgressLabel(progress ?? { phase: "scanning" })
+              : tmResult
+                ? "Rescan TrustMark & pHash"
+                : "Scan TrustMark watermark"}
+          </button>
+          <span className="provHint">
+            {cached
+              ? "Adobe decoder_P.onnx cached locally in this browser."
+              : "Downloads Adobe decoder_P.onnx (~45 MB, SHA-256 verified, cached locally). Files stay in this browser."}
+          </span>
+        </div>
+      ) : null}
+      {tmError ? (
+        <p className="notice bad">
+          <Icon name="error" />
+          <span>{tmError}</span>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function FileView({ file, magnify }: { file: OpenFile; magnify: number }) {
   const result = file.result;
+  const prov = result?.provenance;
+  const hasProvSignal = Boolean(
+    prov &&
+      (prov.xmpFound ||
+        prov.isAiDisclosed ||
+        prov.c2paPresent ||
+        prov.stealthFound ||
+        prov.mooshieMarker ||
+        prov.containerCarrier),
+  );
+  const canScanTrustmark = Boolean(result?.format && TRUSTMARK_FORMATS.has(result.format));
   const notes = [...(result?.generation?.notes ?? [])];
-  if (result && !result.generation && file.phase === "ready" && result.kind !== "model" && !(result.sections.length)) {
+  if (result && !result.generation && !hasProvSignal && file.phase === "ready" && result.kind !== "model" && !result.sections.length) {
     notes.push("No metadata found in this file.");
   }
   const general = [
@@ -359,6 +547,12 @@ export function FileView({ file, magnify }: { file: OpenFile; magnify: number })
     ];
     items.push({ title: "parameters", content: <KvTable rows={rows} /> });
     for (const group of generation.groups) items.push({ title: group.title, content: <KvTable rows={groupRows(group)} /> });
+  }
+  if (result && (hasProvSignal || canScanTrustmark)) {
+    items.push({
+      title: "Provenance & watermark",
+      content: <ProvenanceBlock file={file} result={result} />,
+    });
   }
   if (result?.modelSpec) {
     items.push({
@@ -391,7 +585,19 @@ export function FileView({ file, magnify }: { file: OpenFile; magnify: number })
   }
 
   const embedded = items.findIndex((item) => item.title.startsWith("Also embedded"));
-  const openIndex = embedded >= 0 ? embedded : Math.max(0, items.findIndex((item) => item.title !== "General"));
+  const paramsIdx = items.findIndex((item) => item.title === "parameters");
+  const provIdx = items.findIndex((item) => item.title === "Provenance & watermark");
+  const hasProvOpenSignal = Boolean(
+    prov && (prov.isAiDisclosed || prov.c2paPresent || prov.stealthFound || prov.mooshieMarker),
+  );
+  const openIndex =
+    embedded >= 0
+      ? embedded
+      : paramsIdx >= 0
+        ? paramsIdx
+        : !result?.generation && hasProvOpenSignal && provIdx >= 0
+          ? provIdx
+          : 0;
 
   return (
     <div className="view">
@@ -407,7 +613,7 @@ export function FileView({ file, magnify }: { file: OpenFile; magnify: number })
       {result?.modelSpec ? (
         <h2 className="metaType">ModelSpec</h2>
       ) : null}
-      {file.phase !== "reading" || result ? <Sections key={file.id} items={items} defaultOpen={result?.generation ? openIndex : 0} /> : null}
+      {file.phase !== "reading" || result ? <Sections key={file.id} items={items} defaultOpen={result?.generation || hasProvOpenSignal ? openIndex : 0} /> : null}
     </div>
   );
 }
