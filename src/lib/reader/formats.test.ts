@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { parseComfy } from "./comfy.ts";
 import { buildExamples } from "./examples.ts";
 import { parseGeneration } from "./formats.ts";
+import { resolveNovelAiSource } from "./novelai.ts";
 import { readJpegComments } from "./jpeg.ts";
 import { readPng } from "./png.ts";
 import { readFileMetadata } from "./read.ts";
@@ -161,6 +162,78 @@ describe("structured formats", () => {
     assert.equal(view?.fields.find((f) => f.label === "Size")?.value, "1024×768");
     assert.equal(view?.fields.find((f) => f.label === "Seed")?.value, "42");
     assert.equal(view?.groups.find((g) => g.title === "LoRAs")?.items?.[0]?.title, "detail.safetensors");
+  });
+
+  it("resolves NovelAI V1-V5 Source hashes, effort levels, and family fallbacks", () => {
+    const cases: [string, string | undefined, string | undefined, string | undefined][] = [
+      ["NovelAI Diffusion V5 0ADF9AB7", undefined, "nai-diffusion-5-full", "high"],
+      ["NovelAI Diffusion V5 657484A5", "NativeInfillingRequest", "nai-diffusion-5-full-inpainting", "high"],
+      ["NovelAI Diffusion V5 70AB5786", undefined, "nai-diffusion-5-full-medium", "medium"],
+      ["NovelAI Diffusion V5 93F4BD30", "NativeInfillingRequest", "nai-diffusion-5-full-medium-inpainting", "medium"],
+      ["NovelAI Diffusion V5 DB276663", undefined, "nai-diffusion-5-curated", undefined],
+      ["NovelAI Diffusion V4.5 4BDE2A90", undefined, "nai-diffusion-4-5-full", undefined],
+      ["DiffusionModelMetaName.NAIv4next 4BDE2A90", undefined, "nai-diffusion-4-5-full", undefined],
+      ["NovelAI Diffusion V4.5 C02D4F98", undefined, "nai-diffusion-4-5-curated", undefined],
+      ["NovelAI Diffusion V4.5 5BB76870", undefined, "nai-diffusion-4-5-curated-inpainting", undefined],
+      ["NovelAI Diffusion V4 4F49EC75", undefined, "nai-diffusion-4-full", undefined],
+      ["NovelAI Diffusion V4 7ABFFA2A", undefined, "nai-diffusion-4-curated-preview", undefined],
+      ["Stable Diffusion XL C1E1DE52", undefined, "nai-diffusion-3", undefined],
+      ["Stable Diffusion XL 8BA2AF87", undefined, "nai-diffusion-3-inpainting", undefined],
+      ["Stable Diffusion XL 4BE8C60C", undefined, "nai-diffusion-furry-3", undefined],
+      ["Stable Diffusion F1022D28", undefined, "nai-diffusion-2", undefined],
+      ["Stable Diffusion 81274D13", undefined, "nai-diffusion", undefined],
+      ["Stable Diffusion 1D44365E", undefined, "safe-diffusion", undefined],
+      ["Stable Diffusion 4CC42576", undefined, "nai-diffusion-furry", undefined],
+      ["NovelAI Diffusion V5 DEADBEEF", undefined, "nai-diffusion-5-full", "high"],
+      ["NovelAI Diffusion V4.5 DEADBEEF", undefined, "nai-diffusion-4-5-full", undefined],
+      ["OtherApp DEADBEEF", undefined, undefined, undefined],
+    ];
+    for (const [src, req, id, effort] of cases) {
+      const r = resolveNovelAiSource(src, undefined, req);
+      assert.equal(r.id, id, src);
+      assert.equal(r.effort, effort, src);
+    }
+  });
+
+  it("parses NovelAI V4/V5 characters, presets, references, img2img, and base64 redaction", () => {
+    const bigB64 = "A".repeat(320);
+    const comment = {
+      prompt: "2girls, flat", uc: "lowres, flat", steps: 28, width: 832, height: 1216, scale: 5.5, cfg_rescale: 0.35, uncond_scale: 0, seed: 4242, sampler: "k_euler_ancestral", noise_schedule: "karras", skip_cfg_above_sigma: 58, tag_hint_qt: 3, tag_hint_uc_preset: 4, request_type: "NativeInfillingRequest", inpaintImg2ImgStrength: 0.65, img2img: { strength: 0.65, color_correct: true },
+      v4_prompt: { use_coords: true, use_order: true, legacy_uc: false, caption: { base_caption: "2girls, base", char_captions: [{ char_caption: "red hair", centers: [{ x: 0.1, y: 0.1 }] }, { char_caption: "blue hair", centers: [{ x: 0.42, y: 0.67 }] }] } },
+      v4_negative_prompt: { caption: { base_caption: "lowres, base", char_captions: [{ char_caption: "hat", centers: [{ x: 0.1, y: 0.1 }] }, { char_caption: "", centers: [{ x: 0.42, y: 0.67 }] }, { char_caption: "wings", centers: [{ x: 0.9, y: 0.9 }] }] } },
+      actual_prompts: { prompt: { base_caption: "2girls, base, masterpiece" }, negative_prompt: { base_caption: "lowres, base" } },
+      reference_image_multiple: [bigB64], reference_strength_multiple: [0.6], reference_information_extracted_multiple: [0.85],
+      director_reference_descriptions: [{ caption: { base_caption: "character&style" } }, "costume"], director_reference_strength_values: [0.8, 0.5], director_reference_secondary_strength_values: [0.25, 0], director_reference_images: [bigB64, bigB64],
+      huge_blob: bigB64,
+    };
+    const view = parseGeneration([{ key: "Software", value: "NovelAI" }, { key: "Source", value: "NovelAI Diffusion V5 0ADF9AB7" }, { key: "Comment", value: JSON.stringify(comment) }], null);
+    assert.equal(view?.prompt, "2girls, base");
+    assert.equal(view?.fields.find((f) => f.label === "Uncond scale")?.value, "0 (unused on V5)");
+    assert.equal(view?.fields.find((f) => f.label === "Variety+")?.value, "Enabled (sigma 58)");
+    assert.equal(view?.fields.find((f) => f.label === "Quality toggle")?.value, "Light");
+    assert.equal(view?.fields.find((f) => f.label === "UC preset")?.value, "Human Focus");
+    assert.deepEqual(view?.groups.find((g) => g.title === "Characters")?.items, [{ title: "red hair", detail: "A1 (0.1, 0.1)", body: "Negative: hat" }, { title: "blue hair", detail: "0.42, 0.67", body: undefined }]);
+    assert.equal(view?.groups.find((g) => g.title === "Negative characters")?.items?.[0]?.title, "wings");
+    assert.equal(view?.groups.find((g) => g.title === "Actual prompts")?.fields?.[0]?.value, "2girls, base, masterpiece");
+    assert.equal(view?.groups.find((g) => g.title === "Img2Img / Inpaint")?.fields?.find((f) => f.label === "Inpaint strength")?.value, "0.65");
+    assert.match(view?.groups.find((g) => g.title === "Vibe Transfer")?.items?.[0]?.detail ?? "", /strength 0\.6/);
+    assert.match(view?.groups.find((g) => g.title === "Precise Reference")?.items?.[0]?.detail ?? "", /fidelity 0\.75/);
+    assert.match(view?.groups.find((g) => g.title === "Other NovelAI parameters")?.fields?.find((f) => f.label === "Huge blob")?.value ?? "", /^\[base64 data, ~240 B\]$/);
+  });
+
+  it("parses NovelAI Director Tools, nested stealth wrappers, and Comment-less chunk fallback", () => {
+    const emotion = parseGeneration([{ key: "Software", value: "NovelAI" }, { key: "Comment", value: JSON.stringify({ req_type: "emotion", defry: 3, prompt: "happy;;silver hair", width: 832, height: 1216 }) }], null);
+    assert.equal(emotion?.prompt, "silver hair");
+    assert.equal(emotion?.groups.find((g) => g.title === "Director Tool")?.fields?.find((f) => f.label === "Mood")?.value, "happy");
+    const stealth = parseGeneration([{ key: "Software", value: "NovelAI" }], JSON.stringify({ Software: "NovelAI", Source: "NovelAI Diffusion V4 4F49EC75", Comment: JSON.stringify({ prompt: "recovered", uc: "lowres", steps: 28, sampler: "k_euler", uncond_scale: 0 }) }));
+    assert.equal(stealth?.stealth, true);
+    assert.equal(stealth?.fields.find((f) => f.label === "Uncond scale")?.value, "0");
+    const minimal = parseGeneration([{ key: "Software", value: "NovelAI" }, { key: "Source", value: "NovelAI Diffusion V4.5 4BDE2A90" }, { key: "Description", value: "lineart output" }], null);
+    assert.equal(minimal?.fields.find((f) => f.label === "Model")?.value, "nai-diffusion-4-5-full");
+    assert.equal(minimal?.prompt, "lineart output");
+    const v5Txt = parseGeneration([{ key: "Software", value: "NovelAI" }, { key: "Comment", value: JSON.stringify({ prompt: "1girl", uc: "lowres", steps: 28, sampler: "k_euler", request_type: "PromptGenerateRequest", controlnet_strength: 1, controlnet_model: null, model_name: "NovelAI Diffusion V5", model_hash: "81E2A1BD" }) }], null);
+    assert.equal(v5Txt?.fields.find((f) => f.label === "Model")?.value, "nai-diffusion-5-full");
+    assert.equal(v5Txt?.groups.some((g) => g.title === "Img2Img / Inpaint"), false);
   });
 });
 

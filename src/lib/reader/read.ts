@@ -119,14 +119,23 @@ export async function readFileMetadata(file: Blob, name: string): Promise<ReadRe
       const software = tagString(exif.Software);
       if (software && !entries.some((entry) => entry.key === "Software")) entries.push({ key: "Software", value: software });
       const comment = tagString(exif.UserComment);
+      const isJsonComment = comment.startsWith("{");
       if (comment) {
         const novel = novelComment(comment);
         if (novel) entries.push({ key: "Comment", value: novel });
-        else entries.push({ key: "Description", value: comment });
+        else entries.push({ key: isJsonComment ? "Comment" : "Description", value: comment });
       }
       const imageDescription = tagString(exif.ImageDescription);
       if (imageDescription && !entries.some((entry) => entry.value === imageDescription)) {
         entries.push({ key: "Description", value: imageDescription });
+      }
+      if (/^(?:NovelAI|Stable Diffusion|DiffusionModelMetaName\.NAIv4next)/i.test(software) || isJsonComment) {
+        const documentName = tagString(exif.DocumentName);
+        if (documentName) entries.push({ key: "Title", value: documentName });
+        const artist = tagString(exif.Artist);
+        if (artist) entries.push({ key: "Artist", value: artist });
+        const copyright = tagString(exif.Copyright);
+        if (copyright) entries.push({ key: "Copyright", value: copyright });
       }
     }
     width ??= numberTag(tags.file?.["Image Width"]) ?? numberTag(tags.exif?.ImageWidth) ?? numberTag(tags.exif?.PixelXDimension);

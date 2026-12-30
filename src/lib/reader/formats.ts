@@ -1,5 +1,6 @@
 import { asText, isRecord, tryJson } from "./bytes.ts";
 import { parseComfy } from "./comfy.ts";
+import { parseNovelAi, parseNovelAiMinimal, type NovelContext } from "./novelai.ts";
 import type { GenField, GenGroup, GenerationView, TextEntry } from "./types.ts";
 import { parseWebui } from "./webui.ts";
 
@@ -106,104 +107,6 @@ function parseInvoke(data: Record<string, unknown>, key: string): GenerationView
     ]),
     groups: [],
     notes: [],
-  };
-}
-
-function captionBlock(value: unknown): { base: string; items: { title: string; detail?: string }[] } {
-  if (!isRecord(value)) return { base: "", items: [] };
-  const caption = isRecord(value.caption) ? value.caption : value;
-  const base = asText(caption.base_caption);
-  const items = Array.isArray(caption.char_captions)
-    ? caption.char_captions.filter(isRecord).map((char) => {
-        const centers = Array.isArray(char.centers)
-          ? char.centers
-              .filter(isRecord)
-              .map((center) => `${asText(center.x)}, ${asText(center.y)}`)
-              .join(" · ")
-          : "";
-        return { title: asText(char.char_caption) || "Character", detail: centers || undefined };
-      })
-    : [];
-  return { base, items };
-}
-
-function generationTime(value: string): string {
-  if (!value || /e-/i.test(value)) return "";
-  const n = Number(value);
-  if (Number.isFinite(n) && n < 0.05) return "";
-  return value;
-}
-
-function novelPayload(data: Record<string, unknown>): Record<string, unknown> {
-  if ("uc" in data || "v4_prompt" in data || "steps" in data) return data;
-  const comment = data.Comment;
-  const inner = isRecord(comment) ? comment : typeof comment === "string" ? tryJson(comment) : null;
-  if (!isRecord(inner)) return data;
-  const novel = ("uc" in inner || "v4_prompt" in inner) && ("steps" in inner || "sampler" in inner || "seed" in inner);
-  return novel ? inner : data;
-}
-
-function parseNovel(data: Record<string, unknown>, key: string, software?: string): GenerationView | null {
-  if ("sui_image_params" in data) return null;
-  const bundle = novelPayload(data);
-  const hinted =
-    (software ?? "").toLowerCase().includes("novel") ||
-    key === "Comment" ||
-    key === "Description" ||
-    key === "stealth" ||
-    "signed_hash" in bundle ||
-    "v4_prompt" in bundle;
-  const looks =
-    ("uc" in bundle && ("sampler" in bundle || "noise_schedule" in bundle) && "steps" in bundle) || "v4_prompt" in bundle;
-  if (!hinted || !looks) return null;
-  const positive = captionBlock(bundle.v4_prompt);
-  const negative = captionBlock(bundle.v4_negative_prompt);
-  const prompt = asText(bundle.prompt) || positive.base;
-  const groups: GenGroup[] = [];
-  if (positive.items.length) groups.push({ title: "Characters", items: positive.items, defaultOpen: true });
-  if (negative.items.length) groups.push({ title: "Negative characters", items: negative.items, defaultOpen: false });
-  if (positive.base && asText(bundle.prompt) && positive.base !== asText(bundle.prompt)) {
-    groups.push({ title: "V4 base caption", text: positive.base, defaultOpen: false });
-  }
-  const size = bundle.width && bundle.height ? `${asText(bundle.width)}×${asText(bundle.height)}` : "";
-  const signature = fields([field("Signed hash", bundle.signed_hash), field("Reference", bundle.reference_information)]);
-  if (signature.length) groups.push({ title: "Signature", fields: signature, defaultOpen: false });
-  const references = Array.isArray(bundle.reference_image_multiple) ? bundle.reference_image_multiple.filter((item) => asText(item)).length : 0;
-  const strength = Array.isArray(bundle.reference_strength_multiple)
-    ? bundle.reference_strength_multiple.map(asText).filter(Boolean).join(", ")
-    : "";
-  const bundleTime = bundle === data ? "" : asText(data.Generation_time);
-  const bundleSource = bundle === data ? "" : asText(data.Source);
-  const sourceText = asText(bundle.Source) || bundleSource;
-  const timeText = generationTime(asText(bundle.Generation_time) || bundleTime);
-  return {
-    source: "novelai",
-    label: "NovelAI",
-    stealth: false,
-    prompt,
-    negative: asText(bundle.uc) || negative.base,
-    fields: fields([
-      field("Model", bundle.model),
-      field("Software", software && software !== asText(bundle.model) ? software : ""),
-      field("Size", size),
-      field("Seed", bundle.seed),
-      field("Steps", bundle.steps),
-      field("Guidance", bundle.scale),
-      field("CFG rescale", bundle.cfg_rescale),
-      field("Sampler", bundle.sampler),
-      field("Noise schedule", bundle.noise_schedule),
-      field("SMEA", bundle.sm),
-      field("SMEA dyn", bundle.sm_dyn),
-      field("Uncond scale", bundle.uncond_scale),
-      field("Skip CFG sigma", bundle.skip_cfg_above_sigma),
-      field("Quality toggle", bundle.qualityToggle),
-      field("References", references ? String(references) : ""),
-      field("Reference strength", strength),
-      field("Source", sourceText && sourceText !== software ? sourceText : ""),
-      field("Generation time", timeText),
-    ]),
-    groups,
-    notes: bundle.signed_hash ? ["Signed hash is present. This reader does not verify it."] : [],
   };
 }
 
@@ -413,8 +316,8 @@ function parseDream(text: string): GenerationView | null {
   };
 }
 
-function parseJsonRecord(data: Record<string, unknown>, key: string, software?: string): GenerationView | null {
-  return parseSwarm(data) ?? (key === "prompt" || key === "workflow" ? parseComfy(key === "prompt" ? JSON.stringify(data) : undefined, key === "workflow" ? JSON.stringify(data) : undefined) : null) ?? parseFooocus(data) ?? parseInvoke(data, key) ?? parseNovel(data, key, software);
+function parseJsonRecord(data: Record<string, unknown>, key: string, ctx: NovelContext): GenerationView | null {
+  return parseSwarm(data) ?? (key === "prompt" || key === "workflow" ? parseComfy(key === "prompt" ? JSON.stringify(data) : undefined, key === "workflow" ? JSON.stringify(data) : undefined) : null) ?? parseFooocus(data) ?? parseInvoke(data, key) ?? parseNovelAi(data, key, ctx);
 }
 
 function scoreFor(view: GenerationView): number {
@@ -430,10 +333,10 @@ function hitFrom(view: GenerationView, raw: string, key: string, fromStealth: bo
   return { view, score: scoreFor(view), raw, key, fromStealth };
 }
 
-function parseBlob(text: string, key: string, software?: string): Hit | null {
+function parseBlob(text: string, key: string, ctx: NovelContext): Hit | null {
   const json = tryJson(text);
   if (isRecord(json)) {
-    const view = parseJsonRecord(json, key, software);
+    const view = parseJsonRecord(json, key, ctx);
     if (view) return hitFrom(view, text, key, key === "stealth");
     if (key === "prompt" || key === "workflow") {
       const comfy = parseComfy(key === "prompt" ? text : undefined, key === "workflow" ? text : undefined);
@@ -450,7 +353,17 @@ function parseBlob(text: string, key: string, software?: string): Hit | null {
 }
 
 export function parseGeneration(entries: TextEntry[], stealth: string | null): GenerationView | null {
-  const software = entries.find((entry) => entry.key.toLowerCase() === "software")?.value;
+  const findEntry = (name: string) =>
+    entries.find((entry) => entry.key.toLowerCase() === name.toLowerCase())?.value;
+  const ctx: NovelContext = {
+    software: findEntry("Software"),
+    source: findEntry("Source"),
+    generationTime: findEntry("Generation time") ?? findEntry("Generation_time"),
+    description: findEntry("Description"),
+    title: findEntry("Title"),
+    artist: findEntry("Artist"),
+    copyright: findEntry("Copyright"),
+  };
   const hits: Hit[] = [];
   const prompt = entries.find((entry) => entry.key === "prompt")?.value;
   const workflow = entries.find((entry) => entry.key === "workflow")?.value;
@@ -460,14 +373,14 @@ export function parseGeneration(entries: TextEntry[], stealth: string | null): G
   }
   for (const entry of entries) {
     if (entry.key === "prompt" || entry.key === "workflow") continue;
-    const hit = parseBlob(entry.value, entry.key, software);
+    const hit = parseBlob(entry.value, entry.key, ctx);
     if (hit) hits.push(hit);
   }
   if (stealth) {
-    const hit = parseBlob(stealth, "stealth", software);
+    const hit = parseBlob(stealth, "stealth", ctx);
     if (hit) hits.push({ ...hit, fromStealth: true });
   }
-  if (!hits.length) return null;
+  if (!hits.length) return parseNovelAiMinimal(ctx);
   hits.sort((a, b) => b.score - a.score || Number(a.fromStealth) - Number(b.fromStealth));
   const winner = hits[0];
   if (!winner) return null;
