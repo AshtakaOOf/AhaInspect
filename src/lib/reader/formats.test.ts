@@ -272,6 +272,53 @@ describe("png, jpeg, and stealth", () => {
     assert.equal(comfySource?.rows.some((row) => row.key === "workflow"), true);
     assert.equal(comfySource?.rows.some((row) => row.key === "prompt"), false);
   });
+
+  it("reads UTF-16BE EXIF UserComment from a WebP", async () => {
+    const json = JSON.stringify({
+      sui_image_params: { prompt: "misty lake", negativeprompt: "blur", model: "anima.safetensors", seed: "99", steps: "20", cfgscale: "4", width: 832, height: 1216 },
+      mooshie_extra: { software: "MooshieUI", model_architecture: "anima" },
+    });
+    const uc = new Uint8Array(8 + json.length * 2);
+    uc.set(new TextEncoder().encode("UNICODE\0"), 0);
+    for (let i = 0; i < json.length; i++) {
+      const code = json.charCodeAt(i);
+      uc[8 + i * 2] = code >> 8;
+      uc[8 + i * 2 + 1] = code & 0xff;
+    }
+    const tiff = new Uint8Array(44 + uc.length);
+    const dv = new DataView(tiff.buffer);
+    tiff.set([0x49, 0x49, 0x2a, 0x00], 0);
+    dv.setUint32(4, 8, true);
+    dv.setUint16(8, 1, true);
+    dv.setUint16(10, 0x8769, true); dv.setUint16(12, 4, true); dv.setUint32(14, 1, true); dv.setUint32(18, 26, true);
+    dv.setUint16(26, 1, true);
+    dv.setUint16(28, 0x9286, true); dv.setUint16(30, 7, true); dv.setUint32(32, uc.length, true); dv.setUint32(36, 44, true);
+    tiff.set(uc, 44);
+    const chunk = (tag: string, data: Uint8Array) => {
+      const out = new Uint8Array(8 + data.length + (data.length & 1));
+      out.set(new TextEncoder().encode(tag), 0);
+      new DataView(out.buffer).setUint32(4, data.length, true);
+      out.set(data, 8);
+      return out;
+    };
+    const vp8x = chunk("VP8X", new Uint8Array([0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    const vp8l = chunk("VP8L", new Uint8Array([0x2f, 0, 0, 0, 0, 0, 0, 0]));
+    const exif = chunk("EXIF", tiff);
+    const webp = new Uint8Array(12 + vp8x.length + vp8l.length + exif.length);
+    webp.set(new TextEncoder().encode("RIFF"), 0);
+    new DataView(webp.buffer).setUint32(4, webp.length - 8, true);
+    webp.set(new TextEncoder().encode("WEBP"), 8);
+    webp.set(vp8x, 12);
+    webp.set(vp8l, 12 + vp8x.length);
+    webp.set(exif, 12 + vp8x.length + vp8l.length);
+
+    const res = await readFileMetadata(new Blob([webp], { type: "image/webp" }), "mooshie.webp");
+    assert.equal(res.generation?.source, "mooshieui");
+    assert.equal(res.generation?.label, "MooshieUI");
+    assert.equal(res.generation?.prompt, "misty lake");
+    assert.equal(res.generation?.groups.find((g) => g.title === "MooshieUI")?.fields?.find((f) => f.label === "Model architecture")?.value, "anima");
+    assert.equal(res.sections.some((s) => s.rows.some((r) => r.value.includes("[Unicode encoded text]"))), false);
+  });
 });
 
 describe("safetensors modelspec", () => {
