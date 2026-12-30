@@ -134,59 +134,83 @@ function captionBlock(value: unknown): { base: string; items: { title: string; d
   return { base, items };
 }
 
+function generationTime(value: string): string {
+  if (!value || /e-/i.test(value)) return "";
+  const n = Number(value);
+  if (Number.isFinite(n) && n < 0.05) return "";
+  return value;
+}
+
+function novelPayload(data: Record<string, unknown>): Record<string, unknown> {
+  if ("uc" in data || "v4_prompt" in data || "steps" in data) return data;
+  const comment = data.Comment;
+  const inner = isRecord(comment) ? comment : typeof comment === "string" ? tryJson(comment) : null;
+  if (!isRecord(inner)) return data;
+  const novel = ("uc" in inner || "v4_prompt" in inner) && ("steps" in inner || "sampler" in inner || "seed" in inner);
+  return novel ? inner : data;
+}
+
 function parseNovel(data: Record<string, unknown>, key: string, software?: string): GenerationView | null {
   if ("sui_image_params" in data) return null;
-  const sw = asText(data.Software || software).toLowerCase();
-  const src = asText(data.Source).toLowerCase();
-  if ((sw.includes("novelai") || src.includes("novelai")) && data.Comment != null && !("uc" in data) && !("v4_prompt" in data)) {
-    const inner = isRecord(data.Comment) ? data.Comment : tryJson(asText(data.Comment));
-    if (isRecord(inner)) return parseNovel(inner, "Comment", asText(data.Software) || software);
-  }
+  const bundle = novelPayload(data);
   const hinted =
     (software ?? "").toLowerCase().includes("novel") ||
     key === "Comment" ||
     key === "Description" ||
     key === "stealth" ||
-    "signed_hash" in data ||
-    "v4_prompt" in data;
+    "signed_hash" in bundle ||
+    "v4_prompt" in bundle;
   const looks =
-    ("uc" in data && ("sampler" in data || "noise_schedule" in data) && "steps" in data) || "v4_prompt" in data;
+    ("uc" in bundle && ("sampler" in bundle || "noise_schedule" in bundle) && "steps" in bundle) || "v4_prompt" in bundle;
   if (!hinted || !looks) return null;
-  const positive = captionBlock(data.v4_prompt);
-  const negative = captionBlock(data.v4_negative_prompt);
-  const prompt = asText(data.prompt) || positive.base;
+  const positive = captionBlock(bundle.v4_prompt);
+  const negative = captionBlock(bundle.v4_negative_prompt);
+  const prompt = asText(bundle.prompt) || positive.base;
   const groups: GenGroup[] = [];
   if (positive.items.length) groups.push({ title: "Characters", items: positive.items, defaultOpen: true });
   if (negative.items.length) groups.push({ title: "Negative characters", items: negative.items, defaultOpen: false });
-  if (positive.base && asText(data.prompt) && positive.base !== asText(data.prompt)) {
+  if (positive.base && asText(bundle.prompt) && positive.base !== asText(bundle.prompt)) {
     groups.push({ title: "V4 base caption", text: positive.base, defaultOpen: false });
   }
-  const size = data.width && data.height ? `${asText(data.width)}×${asText(data.height)}` : "";
-  const signature = fields([field("Signed hash", data.signed_hash), field("Reference", data.reference_information)]);
+  const size = bundle.width && bundle.height ? `${asText(bundle.width)}×${asText(bundle.height)}` : "";
+  const signature = fields([field("Signed hash", bundle.signed_hash), field("Reference", bundle.reference_information)]);
   if (signature.length) groups.push({ title: "Signature", fields: signature, defaultOpen: false });
+  const references = Array.isArray(bundle.reference_image_multiple) ? bundle.reference_image_multiple.filter((item) => asText(item)).length : 0;
+  const strength = Array.isArray(bundle.reference_strength_multiple)
+    ? bundle.reference_strength_multiple.map(asText).filter(Boolean).join(", ")
+    : "";
+  const bundleTime = bundle === data ? "" : asText(data.Generation_time);
+  const bundleSource = bundle === data ? "" : asText(data.Source);
+  const sourceText = asText(bundle.Source) || bundleSource;
+  const timeText = generationTime(asText(bundle.Generation_time) || bundleTime);
   return {
     source: "novelai",
     label: "NovelAI",
     stealth: false,
     prompt,
-    negative: asText(data.uc) || negative.base,
+    negative: asText(bundle.uc) || negative.base,
     fields: fields([
-      field("Model", data.model),
+      field("Model", bundle.model),
+      field("Software", software && software !== asText(bundle.model) ? software : ""),
       field("Size", size),
-      field("Seed", data.seed),
-      field("Steps", data.steps),
-      field("Guidance", data.scale),
-      field("CFG rescale", data.cfg_rescale),
-      field("Sampler", data.sampler),
-      field("Noise schedule", data.noise_schedule),
-      field("SMEA", data.sm),
-      field("SMEA dyn", data.sm_dyn),
-      field("Uncond scale", data.uncond_scale),
-      field("Skip CFG sigma", data.skip_cfg_above_sigma),
-      field("Quality toggle", data.qualityToggle),
+      field("Seed", bundle.seed),
+      field("Steps", bundle.steps),
+      field("Guidance", bundle.scale),
+      field("CFG rescale", bundle.cfg_rescale),
+      field("Sampler", bundle.sampler),
+      field("Noise schedule", bundle.noise_schedule),
+      field("SMEA", bundle.sm),
+      field("SMEA dyn", bundle.sm_dyn),
+      field("Uncond scale", bundle.uncond_scale),
+      field("Skip CFG sigma", bundle.skip_cfg_above_sigma),
+      field("Quality toggle", bundle.qualityToggle),
+      field("References", references ? String(references) : ""),
+      field("Reference strength", strength),
+      field("Source", sourceText && sourceText !== software ? sourceText : ""),
+      field("Generation time", timeText),
     ]),
     groups,
-    notes: data.signed_hash ? ["Signed hash is present. This reader does not verify it."] : [],
+    notes: bundle.signed_hash ? ["Signed hash is present. This reader does not verify it."] : [],
   };
 }
 

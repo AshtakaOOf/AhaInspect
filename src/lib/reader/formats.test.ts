@@ -97,6 +97,46 @@ describe("structured formats", () => {
     assert.equal(novel?.groups.find((g) => g.title === "Characters")?.items?.[0]?.title, "blue eyes");
   });
 
+  it("reads a NovelAI EXIF comment wrapper", () => {
+    const payload = {
+      prompt: "1girl",
+      uc: "lowres",
+      steps: 23,
+      sampler: "k_euler_ancestral",
+      scale: 6,
+      width: 1024,
+      height: 1024,
+      seed: 1525024710,
+      noise_schedule: "karras",
+      reference_image_multiple: ["abc"],
+      reference_strength_multiple: [0.6],
+      v4_prompt: { caption: { base_caption: "1girl", char_captions: [{ char_caption: "cirno", centers: [{ x: 0.3, y: 0.3 }] }] } },
+    };
+    const wrapped = JSON.stringify({
+      Comment: JSON.stringify(payload),
+      Description: "1girl",
+      Software: "NovelAI",
+      Source: "NovelAI",
+      Generation_time: "3.1s",
+    });
+    const view = parseGeneration(
+      [
+        { key: "Comment", value: wrapped },
+        { key: "Software", value: "NovelAI Diffusion V4" },
+      ],
+      null,
+    );
+    assert.equal(view?.label, "NovelAI");
+    assert.equal(view?.prompt, "1girl");
+    assert.equal(view?.negative, "lowres");
+    assert.equal(view?.fields.find((field) => field.label === "Sampler")?.value, "k_euler_ancestral");
+    assert.equal(view?.fields.find((field) => field.label === "Software")?.value, "NovelAI Diffusion V4");
+    assert.equal(view?.fields.find((field) => field.label === "References")?.value, "1");
+    assert.equal(view?.fields.find((field) => field.label === "Reference strength")?.value, "0.6");
+    assert.equal(view?.fields.find((field) => field.label === "Generation time")?.value, "3.1s");
+    assert.equal(view?.groups.find((group) => group.title === "Characters")?.items?.[0]?.title, "cirno");
+  });
+
   it("parses JSON when a string contains brackets and a trailing comma", () => {
     const raw = 'note {"prompt":"a [cat] {dog}","uc":"lowres","steps":28,"sampler":"k_euler","scale":5,"width":832,"height":1216,"model":"nai-diffusion-3",}';
     const view = parseGeneration([{ key: "Comment", value: raw }], null);
