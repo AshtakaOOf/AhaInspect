@@ -390,7 +390,8 @@ export function FileView({ file, magnify }: { file: OpenFile; magnify: number })
     items.push({ title: section.title, content: <KvTable rows={section.rows} /> });
   }
 
-  const openIndex = Math.max(0, items.findIndex((item) => item.title !== "General"));
+  const embedded = items.findIndex((item) => item.title.startsWith("Also embedded"));
+  const openIndex = embedded >= 0 ? embedded : Math.max(0, items.findIndex((item) => item.title !== "General"));
 
   return (
     <div className="view">

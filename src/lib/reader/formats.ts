@@ -458,7 +458,7 @@ export function parseGeneration(entries: TextEntry[], stealth: string | null): G
         title: `Also embedded · ${alt.view.label}`,
         text: alt.view.prompt || undefined,
         fields: alt.view.fields.slice(0, 10),
-        defaultOpen: false,
+        defaultOpen: true,
       },
     ];
   }
