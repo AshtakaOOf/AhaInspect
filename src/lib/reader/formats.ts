@@ -4,7 +4,6 @@ import {
   decorateNovelAiWithMooshieMarker,
   extendSwarmForMooshie,
   isMooshiePayload,
-  parseLoraItems,
   parseMooshieMarker,
 } from "./mooshie.ts";
 import type { GenField, GenGroup, GenerationView, TextEntry } from "./types.ts";
@@ -267,6 +266,72 @@ function swarmLabel(key: string): string {
     .replace(/^./, (c) => c.toUpperCase());
 }
 
+function listValues(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value;
+  if (typeof value !== "string") return [];
+  const trimmed = value.trim();
+  if (!trimmed) return [];
+  const parsed = tryJson(trimmed) ?? tryJson(`[${trimmed}]`);
+  if (Array.isArray(parsed)) return parsed;
+  return trimmed
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function unwrapToken(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  const text = asText(value).trim();
+  if (!text) return "";
+  const parsed = tryJson(text);
+  if (typeof parsed === "string" || typeof parsed === "number") return String(parsed);
+  if (/^[[{"']/.test(text) && /[\]}"']$/.test(text)) return text.replace(/^[[{"']+/, "").replace(/[\]}"']+$/g, "");
+  return text;
+}
+
+function numText(value: unknown): string {
+  const text = unwrapToken(value);
+  if (!text) return "";
+  const n = Number(text);
+  return Number.isFinite(n) ? String(n) : text;
+}
+
+function weightDetail(model: unknown, clip: unknown): string | undefined {
+  const modelText = numText(model);
+  if (!modelText) return undefined;
+  const clipText = numText(clip);
+  return clipText && clipText !== modelText ? `model ${modelText} · clip ${clipText}` : `weight ${modelText}`;
+}
+
+function splitWeighted(token: string): { title: string; model?: string; clip?: string } {
+  const entry = token.trim().replace(/^<lora:(.*)>$/i, "$1").trim();
+  const match = entry.match(/^(.*?):([-+]?(?:\d+\.?\d*|\.\d+))(?::([-+]?(?:\d+\.?\d*|\.\d+)))?$/);
+  if (!match) return { title: unwrapToken(entry) };
+  return { title: unwrapToken(match[1]), model: match[2], clip: match[3] };
+}
+
+function swarmLoras(loras: unknown, weights: unknown, clips?: unknown): { title: string; detail?: string }[] {
+  const names = listValues(loras);
+  const weightList = listValues(weights);
+  const clipList = listValues(clips);
+  const count = Math.max(names.length, weightList.length);
+  const items: { title: string; detail?: string }[] = [];
+  for (let i = 0; i < count; i++) {
+    const entry = names[i];
+    if (isRecord(entry)) {
+      const title = unwrapToken(entry.name ?? entry.lora ?? entry.model ?? entry.title);
+      const detail = weightDetail(entry.strength_model ?? entry.weight ?? entry.strength ?? weightList[i], entry.strength_clip ?? entry.clip ?? clipList[i]);
+      if (title || detail) items.push({ title: title || "LoRA", detail });
+      continue;
+    }
+    const split = splitWeighted(unwrapToken(entry));
+    const detail = weightDetail(split.model ?? weightList[i], split.clip ?? clipList[i]);
+    if (split.title || detail) items.push({ title: split.title || "LoRA", detail });
+  }
+  return items;
+}
+
 function parseSwarm(data: Record<string, unknown>): GenerationView | null {
   if (!isRecord(data.sui_image_params)) return null;
   const params = data.sui_image_params;
@@ -281,7 +346,7 @@ function parseSwarm(data: Record<string, unknown>): GenerationView | null {
     primary.splice(1, 0, { label: "Size", value: `${asText(params.width)}×${asText(params.height)}` });
   }
   const groups: GenGroup[] = [];
-  const loraItems = parseLoraItems(params.loras, params.loraweights, params.loratencweights);
+  const loraItems = swarmLoras(params.loras, params.loraweights, params.loratencweights);
   if (loraItems.length) {
     used.add("loras");
     used.add("loraweights");
@@ -322,7 +387,7 @@ function parseSwarm(data: Record<string, unknown>): GenerationView | null {
     groups,
     notes: [],
   };
-  return isMooshiePayload(data) ? extendSwarmForMooshie(baseView, data, swarmLabel) : baseView;
+  return isMooshiePayload(data) ? extendSwarmForMooshie(baseView, data, swarmLabel, swarmLoras) : baseView;
 }
 
 function parseFooocus(data: Record<string, unknown>): GenerationView | null {
@@ -386,8 +451,7 @@ function parseJsonRecord(data: Record<string, unknown>, key: string, software?: 
 }
 
 function scoreFor(view: GenerationView): number {
-  if (view.source === "mooshieui") return 105;
-  if (view.source === "swarmui") return 100;
+  if (view.source === "swarmui" || view.source === "mooshieui") return 100;
   if (view.source === "invokeai" || view.source === "novelai") return 90;
   if (view.source === "comfyui") return 88;
   if (view.source === "fooocus") return 80;
@@ -430,7 +494,7 @@ export function parseGeneration(entries: TextEntry[], stealth: string | null): G
     if (comfy) hits.push(hitFrom(comfy, prompt || workflow || "", prompt ? "prompt" : "workflow", false));
   }
   for (const entry of entries) {
-    if (entry.key === "prompt" || entry.key === "workflow" || entry.key === "MooshieUI" || entry.key === "XML:com.adobe.xmp") continue;
+    if (entry.key === "prompt" || entry.key === "workflow" || entry.key === "MooshieUI") continue;
     const hit = parseBlob(entry.value, entry.key, software);
     if (hit) hits.push(hit);
   }
