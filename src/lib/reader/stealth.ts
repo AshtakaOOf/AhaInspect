@@ -5,7 +5,7 @@ const SIG_LEN = 15;
 const ALPHA = ["stealth_pnginfo", "stealth_pngcomp"];
 const RGB = ["stealth_rgbinfo", "stealth_rgbcomp"];
 
-type Pixels = { w: number; h: number; px: Uint8Array | Uint8ClampedArray };
+export type DecodedPixels = { w: number; h: number; px: Uint8Array | Uint8ClampedArray; hasAlpha: boolean; bitDepth: number };
 
 class BitReader {
   private x = 0;
@@ -108,7 +108,7 @@ export async function decodeStealthPixels(
   return null;
 }
 
-async function decodePng(bytes: Uint8Array): Promise<Pixels | null> {
+async function decodePng(bytes: Uint8Array): Promise<DecodedPixels | null> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const latin = new TextDecoder("latin1");
   let w = 0;
@@ -176,10 +176,10 @@ async function decodePng(bytes: Uint8Array): Promise<Pixels | null> {
     }
     [prev, cur] = [cur, prev];
   }
-  return { w, h, px };
+  return { w, h, px, hasAlpha: channels === 4, bitDepth: 8 };
 }
 
-async function decodeCanvas(blob: Blob): Promise<Pixels | null> {
+async function decodeCanvas(blob: Blob): Promise<DecodedPixels | null> {
   if (typeof createImageBitmap !== "function" || typeof document === "undefined") return null;
   const bmp = await createImageBitmap(blob, {
     premultiplyAlpha: "none",
@@ -193,15 +193,19 @@ async function decodeCanvas(blob: Blob): Promise<Pixels | null> {
     if (!ctx) return null;
     ctx.drawImage(bmp, 0, 0);
     const data = ctx.getImageData(0, 0, bmp.width, bmp.height).data;
-    return { w: bmp.width, h: bmp.height, px: data };
+    return { w: bmp.width, h: bmp.height, px: data, hasAlpha: true, bitDepth: 8 };
   } finally {
     bmp.close();
   }
 }
 
-export async function readStealthMetadata(bytes: Uint8Array, blob?: Blob): Promise<string | null> {
+export async function decodeImagePixels(bytes: Uint8Array, blob?: Blob): Promise<DecodedPixels | null> {
   const png = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
-  const img = (png ? await decodePng(bytes).catch(() => null) : null) ?? (blob ? await decodeCanvas(blob).catch(() => null) : null);
+  return (png ? await decodePng(bytes).catch(() => null) : null) ?? (blob ? await decodeCanvas(blob).catch(() => null) : null);
+}
+
+export async function readStealthMetadata(bytes: Uint8Array, blob?: Blob): Promise<string | null> {
+  const img = await decodeImagePixels(bytes, blob);
   if (!img) return null;
   return decodeStealthPixels(img.px, img.w, img.h);
 }

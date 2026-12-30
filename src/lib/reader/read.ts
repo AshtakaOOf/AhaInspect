@@ -1,9 +1,11 @@
 import { formatBytes, isRecord, prettyIfJson, sha256Hex } from "./bytes.ts";
 import { parseGeneration } from "./formats.ts";
 import { readJpegComments } from "./jpeg.ts";
+import { extractNovelAiRawComments } from "./novelai.ts";
+import { applyNovelAiSignature, verifyNovelAiSignature } from "./novelai-sig.ts";
 import { colorTypeName, isPng, readPng } from "./png.ts";
 import { readSafetensors } from "./safetensors.ts";
-import { readStealthMetadata } from "./stealth.ts";
+import { decodeImagePixels, decodeStealthPixels, type DecodedPixels } from "./stealth.ts";
 import type { MetaRow, MetaSection, ReadResult, TextEntry } from "./types.ts";
 
 const MAX_BYTES = 120 * 1024 * 1024;
@@ -134,12 +136,28 @@ export async function readFileMetadata(file: Blob, name: string): Promise<ReadRe
     }
   }
 
-  const stealth = hasEmbeddedSettings(entries)
-    ? null
-    : kind === "png" || kind === "webp"
-      ? await readStealthMetadata(bytes, file).catch(() => null)
+  let cachedPixels: DecodedPixels | null | undefined;
+  const getPixels = async (): Promise<DecodedPixels | null> => {
+    if (cachedPixels !== undefined) return cachedPixels;
+    cachedPixels = kind === "png" || kind === "webp"
+      ? await decodeImagePixels(bytes, file).catch(() => null)
       : null;
-  const generation = parseGeneration(entries, stealth);
+    return cachedPixels;
+  };
+
+  let stealth: string | null = null;
+  if (!hasEmbeddedSettings(entries) && (kind === "png" || kind === "webp")) {
+    const px = await getPixels();
+    if (px) stealth = await decodeStealthPixels(px.px, px.w, px.h).catch(() => null);
+  }
+  let generation = parseGeneration(entries, stealth);
+  if (generation?.source === "novelai") {
+    const rawComments = extractNovelAiRawComments(entries, stealth);
+    if (rawComments.some((c) => c.raw.includes("signed_hash"))) {
+      const sig = await verifyNovelAiSignature({ rawComments, pixels: await getPixels() }).catch(() => null);
+      if (sig) generation = applyNovelAiSignature(generation, sig);
+    }
+  }
 
   const consumed = new Set(
     entries
