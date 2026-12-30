@@ -18,7 +18,8 @@ export type GenerationSource =
   | "novelai"
   | "swarmui"
   | "comfyui"
-  | "fooocus";
+  | "fooocus"
+  | "mooshieui";
 
 export type GenerationView = {
   source: GenerationSource;
