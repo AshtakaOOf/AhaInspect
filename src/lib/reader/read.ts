@@ -1,4 +1,4 @@
-import { formatBytes, isRecord, prettyIfJson, sha256Hex } from "./bytes.ts";
+import { formatBytes, isRecord, prettyIfJson, sha256Hex, tryJson } from "./bytes.ts";
 import { parseGeneration } from "./formats.ts";
 import { readJpegComments } from "./jpeg.ts";
 import { colorTypeName, isPng, readPng } from "./png.ts";
@@ -116,10 +116,18 @@ export async function readFileMetadata(file: Blob, name: string): Promise<ReadRe
   if (tags) {
     const exif = tags.exif;
     if (isRecord(exif)) {
+      const software = tagString(exif.Software);
+      if (software && !entries.some((entry) => entry.key === "Software")) entries.push({ key: "Software", value: software });
       const comment = tagString(exif.UserComment);
-      if (comment) entries.push({ key: "Description", value: comment });
+      if (comment) {
+        const novel = novelComment(comment);
+        if (novel) entries.push({ key: "Comment", value: novel });
+        else entries.push({ key: "Description", value: comment });
+      }
       const imageDescription = tagString(exif.ImageDescription);
-      if (imageDescription) entries.push({ key: "Description", value: imageDescription });
+      if (imageDescription && !entries.some((entry) => entry.value === imageDescription)) {
+        entries.push({ key: "Description", value: imageDescription });
+      }
     }
     width ??= numberTag(tags.file?.["Image Width"]) ?? numberTag(tags.exif?.ImageWidth) ?? numberTag(tags.exif?.PixelXDimension);
     height ??= numberTag(tags.file?.["Image Height"]) ?? numberTag(tags.exif?.ImageLength) ?? numberTag(tags.exif?.PixelYDimension);
@@ -227,6 +235,19 @@ function sourceFieldKey(key: string, value: string, generation: ReadResult["gene
   if (generation.sourceKey && key === generation.sourceKey) return "parameters";
   if (key !== "Software" && generation.original && normalized(value) === normalized(generation.original)) return "parameters";
   return key;
+}
+
+function novelComment(text: string): string | null {
+  const outer = tryJson(text);
+  if (!isRecord(outer) || typeof outer.Comment !== "string") return null;
+  if ("uc" in outer || "v4_prompt" in outer || "steps" in outer) return null;
+  const inner = tryJson(outer.Comment);
+  if (!isRecord(inner)) return null;
+  const novel = ("uc" in inner || "v4_prompt" in inner) && ("steps" in inner || "sampler" in inner || "seed" in inner);
+  if (!novel) return null;
+  if (typeof outer.Generation_time === "string" && inner.Generation_time == null) inner.Generation_time = outer.Generation_time;
+  if (typeof outer.Source === "string" && inner.Source == null) inner.Source = outer.Source;
+  return JSON.stringify(inner);
 }
 
 function tagString(value: unknown): string {
