@@ -4,6 +4,8 @@
 const SIG_LEN = 15;
 const ALPHA = ["stealth_pnginfo", "stealth_pngcomp"];
 const RGB = ["stealth_rgbinfo", "stealth_rgbcomp"];
+const MAX_DECOMPRESSED = 16 * 1024 * 1024;
+const MAX_PIXELS = 16384 * 16384;
 
 type Pixels = { w: number; h: number; px: Uint8Array | Uint8ClampedArray };
 
@@ -62,7 +64,26 @@ async function inflate(data: Uint8Array, format: "deflate" | "gzip"): Promise<Ui
   if (typeof DecompressionStream === "undefined") return null;
   try {
     const stream = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream(format));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_DECOMPRESSED) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
   } catch {
     return null;
   }
@@ -114,19 +135,22 @@ async function decodePng(bytes: Uint8Array): Promise<Pixels | null> {
   let w = 0;
   let h = 0;
   let channels = 0;
+  let sampleBytes = 1;
   const idat: Uint8Array[] = [];
   for (let p = 8; p + 8 <= bytes.length; ) {
     const len = view.getUint32(p);
     const type = latin.decode(bytes.subarray(p + 4, p + 8));
     if (p + 12 + len > bytes.length) return null;
     if (type === "IHDR") {
+      if (len < 13) return null;
       w = view.getUint32(p + 8);
       h = view.getUint32(p + 12);
       const depth = bytes[p + 16];
       const colour = bytes[p + 17];
       const interlace = bytes[p + 20];
       channels = colour === 6 ? 4 : colour === 2 ? 3 : 0;
-      if (depth !== 8 || !channels || interlace !== 0) return null;
+      sampleBytes = depth === 16 ? 2 : depth === 8 ? 1 : 0;
+      if (!w || !h || w * h > MAX_PIXELS || !sampleBytes || !channels || interlace !== 0) return null;
     } else if (type === "IDAT") {
       idat.push(bytes.subarray(p + 8, p + 8 + len));
     } else if (type === "IEND") {
@@ -142,7 +166,8 @@ async function decodePng(bytes: Uint8Array): Promise<Pixels | null> {
     offset += part.length;
   }
   const raw = await inflate(joined, "deflate");
-  const stride = w * channels;
+  const bpp = channels * sampleBytes;
+  const stride = w * bpp;
   if (!raw || raw.length < h * (stride + 1)) return null;
   const px = new Uint8Array(w * h * 4);
   let prev = new Uint8Array(stride);
@@ -151,9 +176,9 @@ async function decodePng(bytes: Uint8Array): Promise<Pixels | null> {
     const filter = raw[y * (stride + 1)];
     const row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
     for (let i = 0; i < stride; i++) {
-      const left = i >= channels ? cur[i - channels] : 0;
+      const left = i >= bpp ? cur[i - bpp] : 0;
       const up = prev[i];
-      const ul = i >= channels ? prev[i - channels] : 0;
+      const ul = i >= bpp ? prev[i - bpp] : 0;
       let v = row[i];
       if (filter === 1) v += left;
       else if (filter === 2) v += up;
@@ -168,11 +193,12 @@ async function decodePng(bytes: Uint8Array): Promise<Pixels | null> {
     }
     for (let x = 0; x < w; x++) {
       const o = (y * w + x) * 4;
-      const i = x * channels;
+      const i = x * bpp;
+      // 16-bit PNGs encode the alpha LSB in the high byte (byte 0 of the 16-bit sample).
       px[o] = cur[i];
-      px[o + 1] = cur[i + 1];
-      px[o + 2] = cur[i + 2];
-      px[o + 3] = channels === 4 ? cur[i + 3] : 255;
+      px[o + 1] = cur[i + sampleBytes];
+      px[o + 2] = cur[i + 2 * sampleBytes];
+      px[o + 3] = channels === 4 ? cur[i + 3 * sampleBytes] : 255;
     }
     [prev, cur] = [cur, prev];
   }

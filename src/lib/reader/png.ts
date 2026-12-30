@@ -5,10 +5,12 @@ export type PngInfo = {
   height: number;
   bitDepth: number;
   colorType: number;
+  c2pa: boolean;
   texts: PngText[];
 };
 
 const SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+const MAX_DECOMPRESSED = 16 * 1024 * 1024;
 
 const CRC = (() => {
   const table = new Uint32Array(256);
@@ -42,7 +44,26 @@ async function inflate(data: Uint8Array): Promise<Uint8Array | null> {
   if (typeof DecompressionStream === "undefined") return null;
   try {
     const stream = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate"));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_DECOMPRESSED) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
   } catch {
     return null;
   }
@@ -97,7 +118,7 @@ export function isPng(bytes: Uint8Array): boolean {
 
 export async function readPng(bytes: Uint8Array): Promise<PngInfo | null> {
   if (!isPng(bytes) || bytes.length < 24) return null;
-  const info: PngInfo = { width: 0, height: 0, bitDepth: 0, colorType: 0, texts: [] };
+  const info: PngInfo = { width: 0, height: 0, bitDepth: 0, colorType: 0, c2pa: false, texts: [] };
   for (const slice of eachChunk(bytes)) {
     if (slice.type === "IHDR" && slice.data.length >= 13) {
       const view = new DataView(slice.data.buffer, slice.data.byteOffset, slice.data.byteLength);
@@ -105,6 +126,10 @@ export async function readPng(bytes: Uint8Array): Promise<PngInfo | null> {
       info.height = view.getUint32(4);
       info.bitDepth = slice.data[8];
       info.colorType = slice.data[9];
+      continue;
+    }
+    if (slice.type === "caBX") {
+      info.c2pa = true;
       continue;
     }
     const text = await textFrom(slice);
