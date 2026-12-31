@@ -162,6 +162,25 @@ describe("structured formats", () => {
     assert.equal(view?.fields.find((f) => f.label === "Seed")?.value, "42");
     assert.equal(view?.groups.find((g) => g.title === "LoRAs")?.items?.[0]?.title, "detail.safetensors");
   });
+
+  it("evaluates string functions instead of showing replace dashes", () => {
+    const prompt = {
+      "78": { class_type: "String Literal", inputs: { string: "1girl, red_hairbow, black dress," } },
+      "80": { class_type: "String Literal", inputs: { string: "amazing quality, best quality," } },
+      "81": { class_type: "StringFunction|pysssss", inputs: { action: "replace", tidy_tags: "yes", text_a: ["78", 0], text_b: "_", text_c: "-" } },
+      "79": { class_type: "StringFunction|pysssss", inputs: { action: "append", tidy_tags: "yes", text_a: ["80", 0], text_b: ["81", 0], text_c: "" } },
+      "30": { class_type: "CLIPTextEncodeSDXL", inputs: { text_g: ["79", 0], text_l: ["79", 0], clip: ["4", 1] } },
+      "33": { class_type: "CLIPTextEncodeSDXL", inputs: { text_g: "nsfw, lowres", text_l: "nsfw, lowres", clip: ["4", 1] } },
+      "4": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "anime.safetensors" } },
+      "130": { class_type: "KSampler (Efficient)", inputs: { seed: 1, steps: 35, cfg: 7.5, sampler_name: "dpmpp_2m", scheduler: "karras", denoise: 1, model: ["4", 0], positive: ["30", 0], negative: ["33", 0], latent_image: ["43", 0] } },
+      "90": { class_type: "FaceDetailer", inputs: { seed: 2, steps: 20, cfg: 8, sampler_name: "euler", scheduler: "normal", denoise: 0.5, positive: ["130", 1], negative: ["130", 2], model: ["130", 0] } },
+      "43": { class_type: "EmptyLatentImage", inputs: { width: 832, height: 1248, batch_size: 1 } },
+    };
+    const view = parseComfy(JSON.stringify(prompt));
+    assert.equal(view?.prompt, "amazing quality, best quality, 1girl, red-hairbow, black dress,");
+    assert.equal(view?.negative, "nsfw, lowres");
+    assert.equal(view?.prompt?.includes("\n-"), false);
+  });
 });
 
 describe("png, jpeg, and stealth", () => {

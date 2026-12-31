@@ -28,12 +28,25 @@ function skipWalk(key: string): boolean {
   return /model|clip|vae|latent|sample|image|pixel|mask|control|unet|lora|noise|seed|guider|sigma/i.test(key);
 }
 
-function collectText(id: string, nodes: Record<string, Node>, seen: Set<string>): string[] {
+function collectText(id: string, nodes: Record<string, Node>, seen: Set<string>, slot = 0): string[] {
   if (seen.has(id)) return [];
   seen.add(id);
   const node = nodes[id];
   if (!node?.inputs) return [];
   const type = node.class_type ?? "";
+  if (isSampler(type)) {
+    const key = slot === 2 ? "negative" : "positive";
+    const link = asLink(node.inputs[key]);
+    return link ? collectText(link[0], nodes, seen, link[1]) : [];
+  }
+  if (/StringFunction/i.test(type)) {
+    const text = evalStringFunction(node, nodes, seen);
+    return text ? [text] : [];
+  }
+  if (/String\s*Literal|PrimitiveString/i.test(type)) {
+    const text = asText(node.inputs.string ?? node.inputs.value ?? node.inputs.text).trim();
+    return text ? [text] : [];
+  }
   const textNode = /text|encode|wildcard|prompt/i.test(type);
   const out: string[] = [];
   for (const [key, value] of Object.entries(node.inputs)) {
@@ -44,9 +57,42 @@ function collectText(id: string, nodes: Record<string, Node>, seen: Set<string>)
   for (const [key, value] of Object.entries(node.inputs)) {
     const link = asLink(value);
     if (!link || skipWalk(key)) continue;
-    out.push(...collectText(link[0], nodes, seen));
+    out.push(...collectText(link[0], nodes, seen, link[1]));
   }
   return unique(out);
+}
+
+function tidyTags(text: string): string {
+  return text.replace(/\s{2,}/g, " ").replace(/ ,/g, ",").replace(/,{2,}/g, ",").trim();
+}
+
+function evalStringFunction(node: Node, nodes: Record<string, Node>, seen: Set<string>): string {
+  const read = (key: string) => {
+    const value = node.inputs?.[key];
+    if (typeof value === "string") return value;
+    const link = asLink(value);
+    return link ? collectText(link[0], nodes, seen, link[1]).join("\n\n") : "";
+  };
+  const action = asText(node.inputs?.action);
+  const tidy = asText(node.inputs?.tidy_tags) === "yes";
+  const textA = read("text_a");
+  const textB = read("text_b");
+  const textC = read("text_c");
+  let out = "";
+  if (action === "replace") {
+    if (textB.startsWith("/") && textB.endsWith("/") && textB.length > 2) {
+      try {
+        out = textA.replace(new RegExp(textB.slice(1, -1), "g"), textC);
+      } catch {
+        out = textA.split(textB).join(textC);
+      }
+    } else {
+      out = textB ? textA.split(textB).join(textC) : textA;
+    }
+  } else {
+    out = [textA, textB, textC].filter(Boolean).join(tidy ? ", " : "");
+  }
+  return (tidy ? tidyTags(out) : out).trim();
 }
 
 type Chain = { checkpoint?: string; vae?: string; clipSkip?: string; loras: { name: string; model?: string; clip?: string }[] };
@@ -158,8 +204,8 @@ function fromApi(nodes: Record<string, Node>, workflowText?: string): Generation
     const inputs = node.inputs ?? {};
     const positiveLink = asLink(inputs.positive);
     const negativeLink = asLink(inputs.negative);
-    const positive = positiveLink ? collectText(positiveLink[0], nodes, new Set()).join("\n\n") : "";
-    const negative = negativeLink ? collectText(negativeLink[0], nodes, new Set()).join("\n\n") : "";
+    const positive = positiveLink ? collectText(positiveLink[0], nodes, new Set(), positiveLink[1]).join("\n\n") : "";
+    const negative = negativeLink ? collectText(negativeLink[0], nodes, new Set(), negativeLink[1]).join("\n\n") : "";
     const chain: Chain = { loras: [] };
     const modelLink = asLink(inputs.model);
     if (modelLink) walkModel(modelLink[0], nodes, new Set(), chain);
